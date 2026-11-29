@@ -31,6 +31,8 @@ const GUID kSupportedCategories[] = {
     GUID_TFCAT_TIPCAP_SECUREMODE,
     GUID_TFCAT_TIPCAP_COMLESS,
     GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT,
+    GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT,
+    GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT,
     kGuidTfcatTipcapImmersiveEnabled,
     kGuidTfcatTipcapSystraySupport,
 };

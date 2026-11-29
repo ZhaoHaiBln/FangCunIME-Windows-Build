@@ -203,6 +203,18 @@ int runKeyHandlerTests() {
     auto actStale = handler.onAsyncCandidates(staleSession, "w", {"我"});
     KH_ASSERT(!actStale.showCandidates && !actStale.commitText, "Stale async candidates were not discarded");
 
+    // A dictionary edit re-queries the current draft and rejects a reply from before the edit.
+    {
+        DeferredInputFixture fixture;
+        fixture.type('w');
+        const auto refreshed = fixture.handler.refreshCandidates();
+        KH_ASSERT(refreshed.candidatesPending && fixture.queries.size() == 2 && fixture.handler.composing() == "w",
+                  "Reloading the personal dictionary should keep the draft and request fresh candidates");
+        KH_ASSERT(!fixture.reply(0, {"我"}).showCandidates, "A reply from before the dictionary edit is stale");
+        KH_ASSERT(fixture.reply(1, {"问"}).showCandidates && fixture.handler.candidates().front() == "问",
+                  "The current draft should receive the new dictionary candidates");
+    }
+
     // 5. Esc cancels composing without committing
     handler.onKeyDown(keyW);
     KeyInput esc{0x1B, 0, false, false, false, false, false};
@@ -237,7 +249,7 @@ int runKeyHandlerTests() {
         const auto& system = fangcun::sharpTheme(SkinPreset::SystemDefault);
         KH_ASSERT(system.metrics.outerBorderWidthPx == 1 && system.metrics.hardShadowOffsetPx == 0 &&
                       !system.metrics.useMonospaceCode && system.metrics.candidateRadiusDp == 0,
-                  "Package-free system appearance is neutral, square and without decorative material");
+                  "The system metrics retain flat bases for imported skin geometry");
         const auto& brutal = fangcun::sharpTheme(SkinPreset::Brutal);
         KH_ASSERT(brutal.metrics.hardShadowOffsetPx == 4,
                   "The external brutal package retains its structural hard-shadow layout base");

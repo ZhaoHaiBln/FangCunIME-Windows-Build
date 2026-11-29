@@ -23,9 +23,37 @@ UINT setEnglishMessage() {
     return m;
 }
 
+UINT userDictionaryChangedMessage() {
+    static const UINT message = RegisterWindowMessageW(L"FangCunIME_UserDictionaryChanged");
+    return message;
+}
+
 void postToCompanion(WPARAM code, LPARAM value) {
     HWND h = FindWindowExW(HWND_MESSAGE, nullptr, L"Static", kCompanionWndTitle);
     if (h) PostMessageW(h, companionNotifyMessage(), code, value);
+}
+
+bool launchCompanion(const wchar_t* arguments = L"") {
+    const auto exePath = SettingsStore::getDllDirectory() / L"FangCunSettings.exe";
+    std::error_code ec;
+    if (!std::filesystem::exists(exePath, ec)) return false;
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    std::wstring command = L"\"" + exePath.wstring() + L"\"" + arguments;
+    if (!CreateProcessW(exePath.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr,
+            &startup, &process)) return false;
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return true;
+}
+
+bool taskbarUsesDarkTheme() {
+    DWORD useLight = 1;
+    DWORD size = sizeof(useLight);
+    return RegGetValueW(HKEY_CURRENT_USER,
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"SystemUsesLightTheme",
+        RRF_RT_REG_DWORD, nullptr, &useLight, &size) == ERROR_SUCCESS && useLight == 0;
 }
 
 void broadcastEnglishToTsf(bool english) {
@@ -240,13 +268,14 @@ STDMETHODIMP TextService::Activate(ITfThreadMgr* ptim, TfClientId tid) {
     return ActivateEx(ptim, tid, 0);
 }
 
-STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* ptim, TfClientId tid, DWORD) {
+STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* ptim, TfClientId tid, DWORD dwFlags) {
     if (!ptim) return E_INVALIDARG;
     Deactivate();
 
     threadMgr_ = ptim;
     threadMgr_->AddRef();
     clientId_ = tid;
+    activationFlags_ = dwFlags;
 
     settings_ = SettingsStore::load();
     engine_ = std::make_unique<FangCunEngine>(
@@ -302,27 +331,17 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* ptim, TfClientId tid, DWORD) 
         return E_FAIL;
     }
     initDisplayAttribute();
-    if (!FindWindowExW(HWND_MESSAGE, nullptr, L"Static", kCompanionWndTitle)) {
-        std::filesystem::path exePath = SettingsStore::getDllDirectory() / L"FangCunSettings.exe";
-        std::error_code ec;
-        if (std::filesystem::exists(exePath, ec)) {
-            STARTUPINFOW si = {};
-            si.cb = sizeof(si);
-            PROCESS_INFORMATION pi = {};
-            std::wstring cmd = L"\"" + exePath.wstring() + L"\" --tray";
-            if (CreateProcessW(exePath.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
-                CloseHandle(pi.hThread);
-                CloseHandle(pi.hProcess);
-            }
-        }
-    } else {
-        postToCompanion(3, 1);
+    initLanguageBar();
+    if (!isSecureDesktop()) {
+        if (FindWindowExW(HWND_MESSAGE, nullptr, L"Static", kCompanionWndTitle)) postToCompanion(3, 1);
+        else launchCompanion(L" --tray");
     }
     return S_OK;
 }
 
 STDMETHODIMP TextService::Deactivate() {
-    postToCompanion(3, 0);
+    if (threadMgr_ && !isSecureDesktop()) postToCompanion(3, 0);
+    uninitLanguageBar();
     resetAllState();
     uninitKeyEventSink();
     uninitThreadMgrSink();
@@ -354,6 +373,7 @@ STDMETHODIMP TextService::Deactivate() {
         threadMgr_ = nullptr;
     }
     clientId_ = TF_CLIENTID_NULL;
+    activationFlags_ = 0;
     return S_OK;
 }
 
@@ -462,6 +482,16 @@ LRESULT CALLBACK TextService::msgWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
         if (loaded.readSucceeded) self->applySettings(loaded);
         return 0;
     }
+    if (self && userDictionaryChangedMessage() && msg == userDictionaryChangedMessage()) {
+        if (self->engine_) {
+            self->engine_->cancelPendingQueries();
+            self->engine_->reloadUserData();
+        }
+        if (self->keyHandler_ && self->activeContext_) {
+            self->applyKeyAction(self->activeContext_, self->keyHandler_->refreshCandidates());
+        }
+        return 0;
+    }
     if (self && msg == setEnglishMessage()) {
         bool want = (wp != 0);
         if (self->keyHandler_ && self->keyHandler_->englishMode() != want) {
@@ -470,41 +500,127 @@ LRESULT CALLBACK TextService::msgWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
                 self->applyKeyAction(self->activeContext_, act);
             }
         }
+        self->updateLanguageBar();
         return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-void TextService::openSettingsWindow() {
-    std::filesystem::path exePath = SettingsStore::getDllDirectory() / L"FangCunSettings.exe";
-    std::error_code ec;
-    if (std::filesystem::exists(exePath, ec)) {
-        STARTUPINFOW si = {};
-        si.cb = sizeof(si);
-        PROCESS_INFORMATION pi = {};
-        std::wstring cmd = L"\"" + exePath.wstring() + L"\"";
-        if (CreateProcessW(
-                exePath.c_str(),
-                cmd.data(),
-                nullptr,
-                nullptr,
-                FALSE,
-                0,
-                nullptr,
-                nullptr,
-                &si,
-                &pi)) {
-            CloseHandle(pi.hThread);
-            CloseHandle(pi.hProcess);
-            return;
-        }
+bool TextService::isSecureDesktop() const {
+    if ((activationFlags_ & TF_TMF_SECUREMODE) != 0) return true;
+    if (!threadMgr_) return false;
+    ITfThreadMgrEx* manager = nullptr;
+    if (FAILED(threadMgr_->QueryInterface(IID_ITfThreadMgrEx, reinterpret_cast<void**>(&manager))) || !manager) {
+        return false;
     }
+    DWORD flags = 0;
+    const HRESULT result = manager->GetActiveFlags(&flags);
+    manager->Release();
+    return SUCCEEDED(result) && (flags & TF_TMF_SECUREMODE) != 0;
+}
+
+void TextService::initLanguageBar() {
+    if (FAILED(threadMgr_->QueryInterface(__uuidof(ITfLangBarItemMgr),
+            reinterpret_cast<void**>(&langBarManager_))) || !langBarManager_) return;
+    langBarButton_ = new (std::nothrow) LangBarButton([this](LangBarButton::Action action) {
+        onLanguageAction(action);
+    });
+    if (!langBarButton_ || FAILED(langBarManager_->AddItem(langBarButton_))) {
+        if (langBarButton_) langBarButton_->Release();
+        langBarButton_ = nullptr;
+        langBarManager_->Release();
+        langBarManager_ = nullptr;
+        return;
+    }
+    updateLanguageBar();
+}
+
+void TextService::uninitLanguageBar() {
+    if (langBarButton_) {
+        langBarButton_->disconnect();
+        langBarManager_->RemoveItem(langBarButton_);
+        langBarButton_->Release();
+        langBarButton_ = nullptr;
+    }
+    if (langBarManager_) {
+        langBarManager_->Release();
+        langBarManager_ = nullptr;
+    }
+}
+
+void TextService::updateLanguageBar() {
+    if (langBarButton_ && keyHandler_) {
+        langBarButton_->sync(keyHandler_->englishMode(), settings_.scheme, settings_.chinesePunctuation,
+            taskbarUsesDarkTheme(), !isSecureDesktop());
+    }
+}
+
+void TextService::onLanguageAction(LangBarButton::Action action) {
+    if (!keyHandler_) return;
+    using Action = LangBarButton::Action;
+    switch (action) {
+        case Action::ToggleLanguage:
+        case Action::Chinese:
+        case Action::English:
+            if (action == Action::ToggleLanguage || (action == Action::English) != keyHandler_->englishMode()) {
+                toggleEnglishMode(activeContext_);
+            }
+            break;
+        case Action::Flypy:
+        case Action::Pinyin:
+        case Action::NineKey: {
+            auto next = SettingsStore::load();
+            next.scheme = action == Action::Flypy ? InputScheme::Flypy :
+                action == Action::Pinyin ? InputScheme::Pinyin : InputScheme::NineKey;
+            if (SettingsStore::save(next)) {
+                applySettings(next);
+                SettingsWindow::broadcastSettingsChanged();
+                postToCompanion(2, 0);
+            } else {
+                MessageBeep(MB_ICONWARNING);
+            }
+            break;
+        }
+        case Action::Punctuation:
+            togglePunctuationMode();
+            break;
+        case Action::Clipboard:
+            openClipboardWindow();
+            break;
+        case Action::Settings:
+            openSettingsWindow();
+            break;
+    }
+}
+
+bool TextService::openClipboardWindow() {
+    if (isSecureDesktop()) return false;
+    if (const HWND companion = FindWindowExW(HWND_MESSAGE, nullptr, L"Static", kCompanionWndTitle)) {
+        if (PostMessageW(companion, companionNotifyMessage(), 4, 0)) return true;
+    }
+    return launchCompanion(L" --clipboard");
+}
+
+void TextService::openSettingsWindow() {
+    if (isSecureDesktop() || launchCompanion()) return;
     if (!settingsWindow_) {
         settingsWindow_ = std::make_unique<SettingsWindow>([this](const AppSettings& updated) {
             applySettings(updated);
         });
     }
     settingsWindow_->showOrActivate(nullptr);
+}
+
+void TextService::togglePunctuationMode() {
+    auto next = SettingsStore::load();
+    next.chinesePunctuation = !next.chinesePunctuation;
+    if (SettingsStore::save(next)) {
+        applySettings(next);
+        SettingsWindow::broadcastSettingsChanged();
+        postToCompanion(2, 0);
+    } else {
+        MessageBeep(MB_ICONWARNING);
+    }
 }
 
 void TextService::applySettings(const AppSettings& newSettings) {
@@ -540,6 +656,7 @@ void TextService::applySettings(const AppSettings& newSettings) {
                 settings_.typingGlow);
         }
     }
+    updateLanguageBar();
 }
 
 void TextService::setComposition(ITfComposition* comp) {
@@ -738,6 +855,8 @@ STDMETHODIMP TextService::OnPopContext(ITfContext*) {
 STDMETHODIMP TextService::OnSetFocus(BOOL fForeground) {
     if (!fForeground) {
         resetAllState(activeContext_);
+    } else {
+        updateLanguageBar();
     }
     return S_OK;
 }
@@ -757,7 +876,7 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* pic, WPARAM wParam, LPARAM l
     shiftTap_.keyDown(shift, settings_.shiftToggleEnglish && !ki.ctrl && !ki.alt && !ki.win, (lParam & (1LL << 30)) != 0);
     if (shift != ShiftSide::None) return S_OK;
     if (ki.alt && !ki.ctrl && !ki.win && !ki.shift && (wParam == 'V' || wParam == 'v')) {
-        *pfEaten = TRUE;
+        *pfEaten = isSecureDesktop() ? FALSE : TRUE;
         return S_OK;
     }
     if (ki.ctrl && !ki.alt && !ki.win && !ki.shift && (wParam == VK_OEM_PERIOD || ki.ascii == '.')) {
@@ -778,37 +897,11 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lPara
     shiftTap_.keyDown(shift, settings_.shiftToggleEnglish && !ki.ctrl && !ki.alt && !ki.win, (lParam & (1LL << 30)) != 0);
     if (shift != ShiftSide::None) return S_OK;
     if (ki.alt && !ki.ctrl && !ki.win && !ki.shift && (wParam == 'V' || wParam == 'v')) {
-        HWND h = FindWindowExW(HWND_MESSAGE, nullptr, L"Static", kCompanionWndTitle);
-        if (h) {
-            PostMessageW(h, companionNotifyMessage(), 4, 0);
-        } else {
-            std::filesystem::path exePath = SettingsStore::getDllDirectory() / L"FangCunSettings.exe";
-            std::error_code ec;
-            if (std::filesystem::exists(exePath, ec)) {
-                STARTUPINFOW si = {};
-                si.cb = sizeof(si);
-                PROCESS_INFORMATION pi = {};
-                std::wstring cmd = L"\"" + exePath.wstring() + L"\" --clipboard";
-                if (CreateProcessW(exePath.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
-                    CloseHandle(pi.hThread);
-                    CloseHandle(pi.hProcess);
-                }
-            }
-        }
-        *pfEaten = TRUE;
+        *pfEaten = openClipboardWindow() ? TRUE : FALSE;
         return S_OK;
     }
     if (ki.ctrl && !ki.alt && !ki.win && !ki.shift && (wParam == VK_OEM_PERIOD || ki.ascii == '.')) {
-        auto next = settings_;
-        next.chinesePunctuation = !next.chinesePunctuation;
-        if (SettingsStore::save(next)) {
-            applySettings(next);
-            SettingsWindow::broadcastSettingsChanged();
-            postToCompanion(2, 0);
-        } else {
-            // Do not change the running mode when persistence did not succeed.
-            MessageBeep(MB_ICONWARNING);
-        }
+        togglePunctuationMode();
         *pfEaten = TRUE;
         return S_OK;
     }
@@ -834,12 +927,18 @@ void TextService::finishShiftTap(ITfContext* context, WPARAM wParam, LPARAM lPar
     // TSF hosts can observe the release through TestKeyUp, KeyUp, or both.
     // Consume our tap state once and leave the hardware key event with the host.
     if (!shiftTap_.keyUp(shiftSide(wParam, lParam)) || !keyHandler_ || !settings_.shiftToggleEnglish) return;
-    ITfContext* ctx = context ? context : activeContext_;
+    toggleEnglishMode(context ? context : activeContext_);
+}
+
+void TextService::toggleEnglishMode(ITfContext* context) {
     KeyAction act = keyHandler_->toggleEnglishMode();
-    if (act.handled || act.hideCandidates || act.updateComposition) applyKeyAction(ctx, act);
-    if (ctx) requestCaretRect(ctx);
-    broadcastEnglishToTsf(keyHandler_->englishMode());
-    postToCompanion(1, keyHandler_->englishMode() ? 1 : 0);
+    if (act.handled || act.hideCandidates || act.updateComposition) applyKeyAction(context, act);
+    if (context) requestCaretRect(context);
+    updateLanguageBar();
+    if (!isSecureDesktop()) {
+        broadcastEnglishToTsf(keyHandler_->englishMode());
+        postToCompanion(1, keyHandler_->englishMode() ? 1 : 0);
+    }
     if (candidateWindow_) {
         candidateWindow_->showModeToast(keyHandler_->englishMode(), settings_.skin,
                                         SettingsStore::effectiveDarkMode(settings_));

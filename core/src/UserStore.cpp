@@ -355,6 +355,12 @@ bool UserStore::addPersonalWord(std::string_view text, std::string_view spelling
     return ok;
 }
 
+void UserStore::reloadPersonalWords() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    personalLoaded_ = false;
+    compiledPersonal_.clear();
+}
+
 bool UserStore::removePersonalWord(std::string_view text, std::string_view spelling) {
     std::lock_guard<std::mutex> lock(mutex_);
     loadPersonalWordsLocked();

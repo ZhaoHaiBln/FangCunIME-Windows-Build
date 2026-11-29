@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>方寸输入法</title>
     <link rel="stylesheet" href="./src/style.css" />
+    <link rel="stylesheet" href="./src/redesign.css" />
   </head>
   <body>
     <div id="app" class="win-shell">
@@ -103,7 +104,7 @@
           <!-- TAB: 输入方案与行为 (Default Active, matches Mockup 1) -->
           <section class="tab-pane is-active" data-pane="input">
             <div class="pane-header-row">
-              <h2 class="pane-title">输入方案与行为</h2>
+              <div><p class="pane-eyebrow">FANGCUN · INPUT</p><h2 class="pane-title">输入方案与行为</h2><p class="pane-intro">选择熟悉的输入方式，让每一次表达更顺手。</p></div>
               <div class="preview-mode-pills">
                 <button id="btn-preview-light" class="mini-pill is-active" type="button" title="浅色候选窗预览">浅色候选</button>
                 <button id="btn-preview-dark" class="mini-pill" type="button" title="当前皮肤的深色候选窗预览">深色候选</button>
@@ -247,16 +248,31 @@
                 </div>
               </div>
             </div>
+            <details id="personal-dictionary" class="section-card dictionary-card">
+              <summary>个人词典与学习记录</summary>
+              <p class="dictionary-help">加入经常使用的人名、地名或专有词。填写 1–32 个汉字和逐字完整拼音，例如「方寸 / fang cun」；最多保存 500 条。</p>
+              <form id="dictionary-form" class="dictionary-form" autocomplete="off">
+                <label>词语<input id="dictionary-text" type="text" maxlength="64" required placeholder="例如：方寸" /></label>
+                <label>完整拼音<input id="dictionary-spelling" type="text" maxlength="256" required placeholder="例如：fang cun" spellcheck="false" /></label>
+                <button id="dictionary-add" class="mini-pill" type="submit" disabled>添加词语</button>
+              </form>
+              <div class="dictionary-toolbar"><button id="dictionary-reload" class="mini-pill" type="button">重新读取</button><span id="dictionary-status" class="dictionary-status" role="status" aria-live="polite">展开后读取本机词典</span></div>
+              <p id="dictionary-error" class="dictionary-error" role="alert" hidden></p>
+              <ul id="dictionary-list" class="dictionary-list" aria-label="个人词典"></ul>
+              <div class="dictionary-learning"><button id="dictionary-clear-learning" class="mini-pill" type="button" disabled>清空词频学习记录</button>
+                <div id="dictionary-clear-confirm" class="dictionary-confirm" hidden><p>这会清空自动记录的词频，个人词典中的词语会保留。清空后无法撤销。</p><button id="dictionary-clear-yes" class="mini-pill" type="button">确认清空学习</button><button id="dictionary-clear-no" class="mini-pill" type="button">取消</button></div>
+              </div>
+            </details>
           </section>
 
           <!-- TAB: 常规 (Includes Floating Status Bar #3 & General Controls) -->
           <section class="tab-pane" data-pane="general">
-            <h2 class="pane-title">常规与状态栏</h2>
+            <div class="pane-header-row"><div><p class="pane-eyebrow">FANGCUN · GENERAL</p><h2 class="pane-title">常规与状态栏</h2><p class="pane-intro">在桌面上快速切换，也保留你熟悉的快捷键。</p></div></div>
             <div class="section-card">
               <div class="section-card-head">
                 <div>
                   <h3>任务栏紧凑浮动状态栏</h3>
-                  <p>点击下方按钮可直接切换中/英输入模式、中英标点、皮肤外观或隐藏浮动栏</p>
+                  <p>显示桌面状态栏后，可切换中英、全半角、标点和简繁；下方可预览常用操作</p>
                 </div>
                 <button id="btn-toggle-statusbar" class="mini-pill" type="button">显示/隐藏桌面状态栏</button>
               </div>
@@ -284,7 +300,7 @@
 
           <!-- TAB: 皮肤外观 (Includes Light #1 & Dark #2 Candidate Window Showcase) -->
           <section class="tab-pane" data-pane="theme">
-            <h2 class="pane-title">皮肤外观</h2>
+            <div class="pane-header-row"><div><p class="pane-eyebrow">FANGCUN · APPEARANCE</p><h2 class="pane-title">皮肤外观</h2><p class="pane-intro">浅色与深色各有清晰层次，本地皮肤随时切换。</p></div></div>
 
             <div class="dual-cand-showcase">
               <div class="showcase-box">
@@ -457,7 +473,7 @@
           <!-- TAB: AI 助手 -->
           <section id="ai-workbench" class="tab-pane" data-pane="ai">
             <div class="pane-header-row">
-              <h2 class="pane-title">AI 助手</h2>
+              <div><p class="pane-eyebrow">FANGCUN · AI STUDIO</p><h2 class="pane-title">AI 助手</h2><p class="pane-intro">口述、帮写与翻译，结果先留在这里。</p></div>
               <button id="ai-open-config" class="mini-pill" type="button" aria-controls="ai-config">服务设置</button>
             </div>
             <p id="ai-config-state" class="ai-state" role="status" aria-live="polite">正在读取 AI 设置…</p>
@@ -515,7 +531,7 @@
             <div class="settings-list-card">
               <div class="setting-row">
                 <span class="setting-label">当前版本</span>
-                <span class="setting-value-tag">v0.6.7 (Windows x64 · TSF + Tauri v2)</span>
+                <span class="setting-value-tag">v0.6.9 (Windows x64 · TSF + Tauri v2)</span>
               </div>
               <div class="setting-row">
                 <span class="setting-label">核心特性</span>
@@ -594,5 +610,6 @@
     <script type="module" src="./src/main.ts"></script>
     <script type="module" src="./src/ai.ts"></script>
     <script type="module" src="./src/skins.ts"></script>
+    <script type="module" src="./src/dictionary.ts"></script>
   </body>
 </html>

@@ -392,6 +392,14 @@ void KeyHandler::triggerQuery(KeyAction& action) {
     }
 }
 
+KeyAction KeyHandler::refreshCandidates() {
+    if (composing_.empty() || englishMode_) return {};
+    ++sessionGeneration_;
+    KeyAction action;
+    triggerQuery(action);
+    return action;
+}
+
 KeyAction KeyHandler::onAsyncCandidates(
     uint64_t sessionGen,
     const std::string& input,

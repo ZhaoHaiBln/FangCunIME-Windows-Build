@@ -93,6 +93,7 @@ public:
 
     // Called when background engine returns candidates; verifies sessionGen + input match
     KeyAction onAsyncCandidates(uint64_t sessionGen, const std::string& input, std::vector<std::string> results);
+    KeyAction refreshCandidates();
 
     // The TSF adapter acknowledges synchronously. Failed commits restore the
     // draft; focus changes or a newer action invalidate an old receipt.

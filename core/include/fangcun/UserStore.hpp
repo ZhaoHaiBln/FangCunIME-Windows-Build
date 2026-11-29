@@ -45,6 +45,8 @@ public:
     bool addPersonalWord(std::string_view text, std::string_view spelling, std::string* errorMsg = nullptr);
     bool removePersonalWord(std::string_view text, std::string_view spelling);
     std::vector<DictionaryEntry> personalEntries(std::string_view input, InputScheme scheme);
+    // The companion can edit user.db from another process; drop only the compiled cache.
+    void reloadPersonalWords();
 
     void close();
 

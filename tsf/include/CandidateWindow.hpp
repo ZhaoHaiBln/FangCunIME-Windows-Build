@@ -19,11 +19,11 @@ enum class CandidateLayout { DoubleRow, SingleRow, Vertical };
 
 /**
  * Caret-following, non-activating floating candidate window.
- * Rendered with Direct2D + DirectWrite matching Android 1.5.1 visual tokens:
- * - 4 skins x light/dark mode
+ * Rendered with Direct2D + DirectWrite:
+ * - Redesigned stock appearance or the selected validated .fcskin
  * - Probe-measured stable header height (no layout jumping)
- * - Solid theme-accent first candidate with contrast-safe text and square corners
- * - Tianzige brand mark + skin-matched TypingGlow behind header
+ * - Contrast-safe selection; native round cards do not alter file-skin geometry
+ * - Non-activating mode badge + skin-matched TypingGlow behind header
  */
 class CandidateWindow {
 public:
@@ -77,6 +77,7 @@ private:
     static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     void onPaint();
     void onLButtonDown(int x, int y);
+    void updateHover(int x, int y, bool inside);
     void onGlowTimer();
     void syncGlowTimer();
     int scaleForDpi(int px) const;
@@ -125,6 +126,7 @@ private:
     RECT nextPageRect_{0, 0, 0, 0};
     RECT settingsRect_{0, 0, 0, 0};
     int selectedIndex_ = 0;
+    int hoveredCandidate_ = -1;
     bool pending_ = false;
     InputScheme scheme_ = InputScheme::Flypy;
     SkinPreset skin_ = SkinPreset::SystemDefault;

@@ -138,6 +138,27 @@ int main() {
         const auto cleared = engine.candidates("aa", InputScheme::Flypy, false);
         FC_ASSERT(!cleared.empty() && cleared.front() == "我",
                   "Clearing learning must invalidate the frequency snapshot");
+
+        // The companion uses another SQLite connection. A refresh must invalidate the
+        // warm rank cache, without deleting learning on an ordinary settings change.
+        {
+            UserStore companion(tempDataDir / "frequency-data");
+            FC_ASSERT(companion.incrementFrequency("啊", 123), "Companion fixture learning failed");
+            const auto beforeRefresh = engine.candidates("aa", InputScheme::Flypy, false);
+            FC_ASSERT(!beforeRefresh.empty() && beforeRefresh.front() == "我",
+                      "External frequency changes wait for the authoritative refresh");
+            engine.reloadUserData();
+            const auto externalLearned = engine.candidates("aa", InputScheme::Flypy, false);
+            FC_ASSERT(!externalLearned.empty() && externalLearned.front() == "啊",
+                      "Companion refresh must reload durable frequencies");
+            FC_ASSERT(companion.allFrequencies()["啊"] == 1,
+                      "Refreshing user data must not delete durable learning");
+            FC_ASSERT(companion.clearLearning(), "Companion clear learning failed");
+            engine.reloadUserData();
+            const auto externalCleared = engine.candidates("aa", InputScheme::Flypy, false);
+            FC_ASSERT(!externalCleared.empty() && externalCleared.front() == "我",
+                      "A companion learning clear must invalidate the warmed rank cache");
+        }
         engine.close();
     }
 
@@ -195,6 +216,27 @@ int main() {
         FC_ASSERT(containsText(pPinyin, "方寸测试"), "Personal word not found in Pinyin");
         auto pNine = engine.candidates("326428623744", InputScheme::NineKey, false);
         FC_ASSERT(containsText(pNine, "方寸测试"), "Personal word not found in NineKey");
+
+        // Companion edits are visible only after reloading; refresh keeps unrelated words.
+        {
+            UserStore companion(tempDataDir);
+            FC_ASSERT(companion.addPersonalWord("锦鹤茶庐", "jin he cha lu", &errMsg),
+                      "Companion personal word add failed: " + errMsg);
+            FC_ASSERT(engine.userStore().personalEntries("jinhechalu", InputScheme::Pinyin).empty(),
+                      "The compiled personal cache must stay stable before refresh");
+            engine.reloadUserData();
+            const auto added = engine.userStore().personalEntries("jinhechalu", InputScheme::Pinyin);
+            FC_ASSERT(std::any_of(added.begin(), added.end(), [](const auto& item) { return item.text == "锦鹤茶庐"; }),
+                      "Refresh must expose the companion's committed personal word");
+            FC_ASSERT(containsText(engine.candidates("jinhechalu", InputScheme::Pinyin, false), "锦鹤茶庐"),
+                      "Refreshed personal words must reach the normal candidate path");
+            FC_ASSERT(containsText(engine.candidates("fhcyceui", InputScheme::Flypy, false), "方寸测试"),
+                      "Refresh must preserve existing personal words");
+            FC_ASSERT(companion.removePersonalWord("锦鹤茶庐", "jin he cha lu"), "Companion removal failed");
+            engine.reloadUserData();
+            FC_ASSERT(engine.userStore().personalEntries("jinhechalu", InputScheme::Pinyin).empty(),
+                      "Refresh must remove a companion-deleted word from the compiled cache");
+        }
 
         // Longer typing remains bounded and returns a complete Chinese phrase,
         // including after an explicitly canceled request for the same code.

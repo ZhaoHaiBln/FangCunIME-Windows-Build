@@ -17,3 +17,7 @@ Windows 伴侣使用以下 Rust 组件读取 ZIP、校验 CRC、解压 PNG 并�
 | png | 0.17.16 | https://github.com/image-rs/image-png | MIT / Apache-2.0：[MIT](licenses/skin-pack/png-LICENSE-MIT)、[Apache](licenses/skin-pack/png-LICENSE-APACHE) |
 | crc32fast | 1.x | https://github.com/srijs/rust-crc32fast | MIT / Apache-2.0：[MIT](licenses/skin-pack/crc32fast-LICENSE-MIT)、[Apache](licenses/skin-pack/crc32fast-LICENSE-APACHE) |
 | flate2 | 1.x | https://github.com/rust-lang/flate2-rs | MIT / Apache-2.0：[MIT](licenses/skin-pack/flate2-LICENSE-MIT)、[Apache](licenses/skin-pack/flate2-LICENSE-APACHE) |
+
+## 个人词典
+
+Windows 伴侣使用 rusqlite 0.32 和 libsqlite3-sys 0.30 访问现有个人词典数据库。这两个组件使用 MIT 许可，随附 [许可文本](licenses/rusqlite-LICENSE)。随库编译的 SQLite 属于 [公有领域](https://sqlite.org/copyright.html)。

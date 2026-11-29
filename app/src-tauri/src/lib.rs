@@ -3,6 +3,7 @@ mod ai_commands;
 mod builtin_skin_edits;
 mod clipboard;
 mod clipboard_history;
+mod personal_dict;
 mod settings;
 mod settings_io;
 mod skin_commands;
@@ -271,6 +272,54 @@ fn copy_clipboard_item(
     };
     let _ = app.emit("clipboard://changed", &ordered);
     Ok(ordered)
+}
+
+async fn personal_dictionary_operation<T: Send + 'static>(
+    operation: impl FnOnce(&std::path::Path) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        operation(&settings::data_dir().join("user.db"))
+    })
+    .await
+    .map_err(|_| "个人词典操作未完成，请重试".to_string())?
+}
+
+#[tauri::command]
+async fn personal_dict_list() -> Result<Vec<personal_dict::PersonalWord>, String> {
+    personal_dictionary_operation(personal_dict::list).await
+}
+
+#[tauri::command]
+async fn personal_dict_add(
+    text: String,
+    spelling: String,
+) -> Result<Vec<personal_dict::PersonalWord>, String> {
+    let words = personal_dictionary_operation(move |path| {
+        personal_dict::add(path, &text, &spelling)
+    })
+    .await?;
+    settings::notify_tsf_user_dictionary_changed();
+    Ok(words)
+}
+
+#[tauri::command]
+async fn personal_dict_remove(
+    text: String,
+    spelling: String,
+) -> Result<Vec<personal_dict::PersonalWord>, String> {
+    let words = personal_dictionary_operation(move |path| {
+        personal_dict::remove(path, &text, &spelling)
+    })
+    .await?;
+    settings::notify_tsf_user_dictionary_changed();
+    Ok(words)
+}
+
+#[tauri::command]
+async fn personal_dict_clear_learning() -> Result<(), String> {
+    personal_dictionary_operation(personal_dict::clear_learning).await?;
+    settings::notify_tsf_user_dictionary_changed();
+    Ok(())
 }
 
 async fn change_clipboard(
@@ -769,6 +818,10 @@ pub fn run() {
             toggle_statusbar,
             list_clipboard,
             copy_clipboard_item,
+            personal_dict_list,
+            personal_dict_add,
+            personal_dict_remove,
+            personal_dict_clear_learning,
             toggle_pin_clipboard,
             delete_clipboard_item,
             clear_clipboard,

@@ -2,6 +2,7 @@
 
 #include "CandidateWindow.hpp"
 #include "KeyHandler.hpp"
+#include "LangBarButton.hpp"
 #include "SettingsStore.hpp"
 #include "SettingsWindow.hpp"
 #include "fangcun/FangCunEngine.hpp"
@@ -86,11 +87,19 @@ private:
     bool initDisplayAttribute();
     bool createMessageWindow();
     void destroyMessageWindow();
+    void initLanguageBar();
+    void uninitLanguageBar();
+    void updateLanguageBar();
+    void onLanguageAction(LangBarButton::Action action);
+    bool isSecureDesktop() const;
 
     void applyKeyAction(ITfContext* context, const KeyAction& action);
     void onCandidateClicked(size_t index);
     void onPageChange(int delta);
     void openSettingsWindow();
+    bool openClipboardWindow();
+    void toggleEnglishMode(ITfContext* context);
+    void togglePunctuationMode();
     void applySettings(const AppSettings& newSettings);
     void requestCaretRect(ITfContext* context);
     void resetAllState(ITfContext* context = nullptr);
@@ -103,6 +112,9 @@ private:
     ITfThreadMgr* threadMgr_ = nullptr;
     TfClientId clientId_ = TF_CLIENTID_NULL;
     DWORD threadMgrSinkCookie_ = TF_INVALID_COOKIE;
+    DWORD activationFlags_ = 0;
+    ITfLangBarItemMgr* langBarManager_ = nullptr;
+    LangBarButton* langBarButton_ = nullptr;
 
     ITfComposition* composition_ = nullptr;
     ITfContext* activeContext_ = nullptr;

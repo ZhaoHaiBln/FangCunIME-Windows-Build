@@ -2,7 +2,7 @@ name: FangCun IME Windows Direct Build
 
 "on":
   push:
-    branches: [ codex/file-only-direct-delivery ]
+    branches: [ codex/windows-test-0.6.9 ]
     paths: [ .github/workflows/build-direct.yml ]
   workflow_dispatch:
 
@@ -80,7 +80,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $packageName = "FangCunIME-0.6.8-win64-setup.exe"
+          $packageName = "FangCunIME-0.6.9-win64-setup.exe"
           $packageFile = Join-Path $PWD "out/$packageName"
           if (-not (Test-Path -LiteralPath $packageFile -PathType Leaf)) {
             throw "Expected setup EXE does not exist"

@@ -1,0 +1,6 @@
+#pragma once
+
+#define IDI_FANGCUN 100
+#define IDI_CHINESE 101
+#define IDI_ENGLISH_LIGHT 102
+#define IDI_ENGLISH_DARK 103

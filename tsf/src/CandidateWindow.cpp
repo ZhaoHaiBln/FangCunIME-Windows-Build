@@ -19,6 +19,22 @@ constexpr float kAuxiliaryCodeWidth = 74.0f;
 constexpr float kPagerWidth = 40.0f;
 
 constexpr float kCandidateIndexInset = 6.0f;
+constexpr float kStockWindowRadiusDp = 10.0f;
+constexpr float kStockCandidateRadiusDp = 6.0f;
+
+// Runtime lookup keeps Windows 10 support and adds no new DLL dependency.
+void preferRoundedCandidateWindow(HWND window) {
+    using SetAttribute = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+    static const auto setAttribute = []() -> SetAttribute {
+        const auto module = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        return module ? reinterpret_cast<SetAttribute>(GetProcAddress(module, "DwmSetWindowAttribute")) : nullptr;
+    }();
+    if (window && setAttribute) {
+        constexpr DWORD cornerPreference = 33;
+        constexpr DWORD rounded = 2;
+        setAttribute(window, cornerPreference, &rounded, sizeof(rounded));
+    }
+}
 
 float candidateIndexWidth(const SharpIme::WinMetrics& metrics) {
     return metrics.hardShadowOffsetPx > 0 ? 23.0f : 14.0f;
@@ -362,6 +378,7 @@ void CandidateWindow::update(
     composing_ = composing;
     candidates_ = candidates;
     selectedIndex_ = selectedIndex;
+    hoveredCandidate_ = -1;
     pending_ = pending;
     scheme_ = scheme;
     skin_ = customSkin_ ? customSkin_->spec.baseSkin : SkinPreset::SystemDefault;
@@ -427,8 +444,8 @@ void CandidateWindow::recomputeHeaderBudget() {
     const bool mono = font ? *font == "mono" : false;
     const bool serif = font ? *font == "serif" : false;
     const wchar_t* candidateFont = font && mono ? L"Consolas" : serif ? L"SimSun" : kUiFontFamily;
-    const wchar_t* codeFont = mono ? L"Consolas" : serif ? L"Georgia" : kUiFontFamily;
-    const wchar_t* indexFont = mono ? L"Consolas" : kUiFontFamily;
+    const wchar_t* codeFont = !customSkin_ || mono ? L"Consolas" : serif ? L"Georgia" : kUiFontFamily;
+    const wchar_t* indexFont = !customSkin_ || mono ? L"Consolas" : kUiFontFamily;
     const std::array<std::wstring_view, 3> fonts{candidateFont, codeFont, indexFont};
     // Mode/profile activation can change the effective family without changing
     // skin, size or DPI. Color-only revisions deliberately reuse this budget.
@@ -457,7 +474,7 @@ void CandidateWindow::recomputeHeaderBudget() {
     makeFormat(static_cast<float>(HeaderMetricsSpec::kCodeSp + 1), DWRITE_FONT_WEIGHT_MEDIUM, &codeFormat_, codeFont);
     makeFormat(static_cast<float>(firstCandidateSize_), DWRITE_FONT_WEIGHT_MEDIUM, &primaryFormat_, candidateFont);
     makeFormat(static_cast<float>(HeaderMetricsSpec::kOtherCandidateSp), DWRITE_FONT_WEIGHT_NORMAL, &secondaryFormat_, candidateFont);
-    makeFormat(static_cast<float>(HeaderMetricsSpec::kCandidateIndexSp), DWRITE_FONT_WEIGHT_NORMAL, &indexFormat_, indexFont);
+    makeFormat(static_cast<float>(HeaderMetricsSpec::kCandidateIndexSp + (customSkin_ ? 0 : 2)), DWRITE_FONT_WEIGHT_NORMAL, &indexFormat_, indexFont);
 
     const DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
     for (auto* format : {primaryFormat_, secondaryFormat_}) {
@@ -543,7 +560,7 @@ void CandidateWindow::recalculateSize() {
     size_t start = 0, end = 0, page = 0, pages = 0;
     computePageBounds(start, end, page, pages);
 
-    const auto code = (skin_ == SkinPreset::Brutal ? L"" : L"> ") + utf8ToWide(composing_);
+    const auto code = (customSkin_ && skin_ != SkinPreset::Brutal ? L"> " : L"") + utf8ToWide(composing_);
     const float codeWidth = measureTextWidthDip(dwriteFactory_, codeFormat_, code);
     singleCodeWidth_ = std::clamp(codeWidth + 25.0f, 82.0f, 190.0f);
     const float pagerWidth = !vertical && pages > 1 ? kPagerWidth : 0.0f;
@@ -611,6 +628,13 @@ void CandidateWindow::recalculateSize() {
 
 void CandidateWindow::updateWindowRegion() {
     if (!hwnd_) return;
+    if (!customSkin_) {
+        const int radius = toastActive_ ? height_ / 2 : scaleForDpi(static_cast<int>(kStockWindowRadiusDp));
+        HRGN region = CreateRoundRectRgn(0, 0, width_ + 1, height_ + 1, radius * 2, radius * 2);
+        if (region && !SetWindowRgn(hwnd_, region, TRUE)) DeleteObject(region);
+        preferRoundedCandidateWindow(hwnd_);
+        return;
+    }
     const int shadow = toastActive_ ? 0 : scaleForDpi(sharpTheme(skin_).metrics.hardShadowOffsetPx);
     if (shadow > 0 && width_ > shadow && height_ > shadow) {
         HRGN face = CreateRectRgn(0, 0, width_ - shadow, height_ - shadow);
@@ -712,6 +736,7 @@ void CandidateWindow::show() {
 }
 
 void CandidateWindow::hide() {
+    hoveredCandidate_ = -1;
     if (toastActive_) {
         toastActive_ = false;
         if (hwnd_) KillTimer(hwnd_, kToastTimerId);
@@ -782,6 +807,12 @@ LRESULT CALLBACK CandidateWindow::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             case WM_LBUTTONDOWN:
                 self->onLButtonDown(static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp)));
                 return 0;
+            case WM_MOUSEMOVE:
+                self->updateHover(static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp)), true);
+                return 0;
+            case WM_MOUSELEAVE:
+                self->updateHover(0, 0, false);
+                return 0;
             case WM_MOUSEWHEEL: {
                 short delta = GET_WHEEL_DELTA_WPARAM(wp);
                 if (self->wheelPaging_ && !self->pending_ && self->onPageChange_ && delta != 0) {
@@ -828,6 +859,25 @@ void CandidateWindow::onLButtonDown(int x, int y) {
             onSelect_(candidateIndices_[i]);
             return;
         }
+    }
+}
+
+void CandidateWindow::updateHover(int x, int y, bool inside) {
+    int hovered = -1;
+    if (inside && !customSkin_ && !pending_) {
+        TRACKMOUSEEVENT tracking{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd_, 0};
+        TrackMouseEvent(&tracking);
+        const POINT point{x, y};
+        for (size_t i = 0; i < candidateRects_.size() && i < candidateIndices_.size(); ++i) {
+            if (PtInRect(&candidateRects_[i], point)) {
+                hovered = static_cast<int>(candidateIndices_[i]);
+                break;
+            }
+        }
+    }
+    if (hoveredCandidate_ != hovered) {
+        hoveredCandidate_ = hovered;
+        if (hwnd_) InvalidateRect(hwnd_, nullptr, FALSE);
     }
 }
 
@@ -914,12 +964,30 @@ void CandidateWindow::onPaint() {
         const auto deck = custom ? custom->color(skin::ColorRole::Background) : chrome.keyboard;
         fill(rect(0, 0, w, h), argb(deck));
         drawCustomImage(skin::ImageRole::Deck, rect(0, 0, w, h));
-        brush->SetColor(toD2DColor(color(palette.windowOuterBorder)));
-        renderTarget_->DrawRectangle(rect(edge * .5f, edge * .5f, w - edge * .5f, h - edge * .5f), brush, edge);
+        if (custom) {
+            brush->SetColor(toD2DColor(color(palette.windowOuterBorder)));
+            renderTarget_->DrawRectangle(rect(edge * .5f, edge * .5f, w - edge * .5f, h - edge * .5f), brush, edge);
+        }
 
         if (toastActive_ && composing_.empty()) {
-            drawTianzigeLogoD2D(left + 8, (h - 20) * .5f, 20);
-            text(toastEnglish_ ? L"EN" : L"中", primaryFormat_, rect(left + 36, edge, right, bottom), palette.textPrimary);
+            if (custom) {
+                drawTianzigeLogoD2D(left + 8, (h - 20) * .5f, 20);
+                text(toastEnglish_ ? L"EN" : L"中", primaryFormat_, rect(left + 36, edge, right, bottom), palette.textPrimary);
+            } else {
+                // Fixed-size badge and label keep the toast independent of the
+                // user's enlarged first-candidate font and leave its HWND inactive.
+                constexpr uint32_t toastBackground = 0xFF151B33;
+                constexpr uint32_t toastBadge = 0xFFF2B33D;
+                fill(rect(0, 0, w, h), toastBackground);
+                const auto center = D2D1::Point2F(left + 18, h * .5f);
+                brush->SetColor(toD2DColor(color(toastBadge)));
+                renderTarget_->FillEllipse(D2D1::Ellipse(center, 10, 10), brush);
+                if (secondaryFormat_) secondaryFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                text(toastEnglish_ ? L"A" : L"中", secondaryFormat_,
+                    rect(center.x - 10, center.y - 10, center.x + 10, center.y + 10), toastBackground);
+                if (secondaryFormat_) secondaryFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                text(toastEnglish_ ? L"英文" : L"中文", secondaryFormat_, rect(left + 36, edge, right, bottom), 0xFFFFFFFF);
+            }
         } else {
             size_t start = 0, end = 0, page = 0, pages = 0;
             computePageBounds(start, end, page, pages);
@@ -959,7 +1027,7 @@ void CandidateWindow::onPaint() {
                 renderTarget_->PopAxisAlignedClip();
             }
             const bool isReference = skin_ != SkinPreset::Brutal;
-            const bool showNumbers = skin_ == SkinPreset::Terminal || skin_ == SkinPreset::Brutal;
+            const bool showNumbers = !custom || skin_ == SkinPreset::Terminal || skin_ == SkinPreset::Brutal;
             if (single) {
                 fill(rect(codeRight - 1.5f, edge, codeRight, bottom), palette.accent);
             } else if (skin_ != SkinPreset::Typewriter) {
@@ -972,14 +1040,14 @@ void CandidateWindow::onPaint() {
             const float labelRight = codeRight - (single ? 9.0f : (showPageCount ? 43.0f : 8.0f) + ledWidth);
             const float codeX = left + 9;
             const std::wstring preedit = utf8ToWide(composing_);
-            const auto codeInk = custom ? argb(custom->color(skin::ColorRole::CodeText))
-                : skin_ == SkinPreset::Terminal ? palette.accent : argb(chrome.text);
+            const auto codeInk = custom ? argb(custom->color(skin::ColorRole::CodeText)) : palette.textSecondary;
             const auto secondaryInk = skin_ == SkinPreset::Terminal ? palette.textSecondary : argb(chrome.secondary);
             text(visibleCode_, codeFormat_, rect(codeX, codeTop, labelRight, headerBottom), codeInk);
             if (skin_ != SkinPreset::Terminal) {
                 const float caretW = skin_ == SkinPreset::Typewriter ? 2.6f : (skin_ == SkinPreset::WoodType ? 1.2f : 2.0f);
                 const float caret = std::min(labelRight - caretW, codeX + visibleCodeWidthDp_ + 4.0f);
-                fill(rect(caret, (headerBottom + codeTop - 15) / 2, caret + caretW, (headerBottom + codeTop + 15) / 2), palette.accent);
+                fill(rect(caret, (headerBottom + codeTop - 15) / 2, caret + caretW, (headerBottom + codeTop + 15) / 2),
+                    custom ? palette.accent : darkMode_ ? 0xFFF5C15A : 0xFFE9A520);
             }
             if (!single && showPageCount) {
                 text(pageLabel, indexFormat_, rect(labelRight + 5, codeTop, right - 8 - ledWidth, headerBottom), secondaryInk, true);
@@ -996,8 +1064,21 @@ void CandidateWindow::onPaint() {
                 const auto cell = rect(vertical ? left : x, y, (vertical ? left : x) + width, std::min(bottom, y + rowHeight));
                 const bool active = !pending_ && static_cast<int>(index) == selectedIndex_;
                 if (active) {
-                    fill(cell, palette.candidateActiveBg);
-                    drawCustomImage(skin::ImageRole::Selection, cell);
+                    if (custom) {
+                        fill(cell, palette.candidateActiveBg);
+                        drawCustomImage(skin::ImageRole::Selection, cell);
+                    } else if (cell.right - cell.left > 4 && cell.bottom - cell.top > 4) {
+                        brush->SetColor(toD2DColor(color(palette.candidateActiveBg)));
+                        renderTarget_->FillRoundedRectangle(D2D1::RoundedRect(
+                            rect(cell.left + 2, cell.top + 2, cell.right - 2, cell.bottom - 2),
+                            kStockCandidateRadiusDp, kStockCandidateRadiusDp), brush);
+                    }
+                } else if (!custom && !pending_ && static_cast<int>(index) == hoveredCandidate_
+                           && cell.right - cell.left > 4 && cell.bottom - cell.top > 4) {
+                    brush->SetColor(toD2DColor(color(darkMode_ ? 0x148FA3FF : 0x143046A8)));
+                    renderTarget_->FillRoundedRectangle(D2D1::RoundedRect(
+                        rect(cell.left + 2, cell.top + 2, cell.right - 2, cell.bottom - 2),
+                        kStockCandidateRadiusDp, kStockCandidateRadiusDp), brush);
                 }
                 if (vertical && !isReference) fill(rect(cell.left, cell.bottom - 1, cell.right, cell.bottom), palette.innerDivider);
                 std::wstring number = std::to_wstring(local + 1);
@@ -1008,7 +1089,7 @@ void CandidateWindow::onPaint() {
                 const float wordRight = cell.right - kCandidateTrailingPadding - (hasCode ? kAuxiliaryCodeWidth : 0.0f);
                 if (showNumbers) {
                     text(number, indexFormat_, rect(indexX, y, wordX, cell.bottom),
-                        active ? palette.candidateActiveText : palette.textSecondary);
+                        active ? (custom ? palette.candidateActiveText : darkMode_ ? 0xFF2B3670 : 0xFFC9D2FF) : palette.textSecondary);
                 }
                 text(word, format, rect(wordX, y, wordRight, cell.bottom),
                     active ? palette.candidateActiveText : pending_ ? palette.textSecondary : palette.textPrimary);
@@ -1038,6 +1119,12 @@ void CandidateWindow::onPaint() {
                     if (enabled) (direction < 0 ? prevPageRect_ : nextPageRect_) = hitRect(cell);
                 }
             }
+        }
+        if (!custom && !toastActive_) {
+            brush->SetColor(toD2DColor(color(palette.windowOuterBorder)));
+            renderTarget_->DrawRoundedRectangle(D2D1::RoundedRect(
+                rect(edge * .5f, edge * .5f, w - edge * .5f, h - edge * .5f),
+                kStockWindowRadiusDp, kStockWindowRadiusDp), brush, edge);
         }
         brush->Release();
     }

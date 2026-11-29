@@ -199,4 +199,14 @@ void FangCunEngine::clearLearning() {
     cachedRevision_ = UINT64_MAX;
 }
 
+void FangCunEngine::reloadUserData() {
+    // Keep the same frequency -> UserStore lock order as ranking, learning and clearLearning.
+    std::lock_guard<std::mutex> lock(freqMutex_);
+    if (closed_.load(std::memory_order_relaxed)) return;
+    userStore_.reloadPersonalWords();
+    ++learningRevision_;
+    cachedFreqs_.clear();
+    cachedRevision_ = UINT64_MAX;
+}
+
 } // namespace fangcun

@@ -626,13 +626,21 @@ pub fn to_wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-#[cfg(target_os = "windows")]
 pub fn notify_tsf_settings_changed() {
+    notify_tsf("FangCunIME_SettingsChanged");
+}
+
+pub fn notify_tsf_user_dictionary_changed() {
+    notify_tsf("FangCunIME_UserDictionaryChanged");
+}
+
+#[cfg(target_os = "windows")]
+fn notify_tsf(message: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         FindWindowExW, PostMessageW, RegisterWindowMessageW, HWND_MESSAGE,
     };
     unsafe {
-        let msg_name = to_wide_null("FangCunIME_SettingsChanged");
+        let msg_name = to_wide_null(message);
         let msg = RegisterWindowMessageW(msg_name.as_ptr());
         if msg == 0 {
             return;
@@ -650,7 +658,7 @@ pub fn notify_tsf_settings_changed() {
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn notify_tsf_settings_changed() {}
+fn notify_tsf(_: &str) {}
 
 #[cfg(target_os = "windows")]
 pub fn broadcast_english_to_tsf(english: bool) {

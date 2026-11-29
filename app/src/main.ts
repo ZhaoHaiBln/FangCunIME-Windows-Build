@@ -664,11 +664,16 @@ settingsSearch.addEventListener("input", (e) => {
     ["general", ["状态栏", "常规"]],
     ["about", ["关于", "版本", "配置文件"]],
     ["ai", ["ai", "智能", "翻译", "润色"]],
-    ["input", ["输入", "方案", "小鹤", "双拼", "全拼", "九宫", "候选", "分页", "滚轮", "标点", "混输", "shift", "caps", "page", "wheel"]],
+    ["input", ["输入", "方案", "小鹤", "双拼", "全拼", "九宫", "候选", "分页", "滚轮", "标点", "混输", "shift", "caps", "page", "wheel", "词典", "词库", "学习记录", "拼音", "dictionary"]],
   ];
   const matched = targets.find(([, words]) => words.some((word) => q.includes(word)));
-  if (matched) switchTab(matched[0]);
-  else { searchFeedback.textContent = "没有找到匹配设置"; searchFeedback.hidden = false; }
+  if (matched) {
+    switchTab(matched[0]);
+    if (matched[0] === "input" && /词典|词库|学习记录|dictionary/.test(q)) {
+      const dictionary = document.getElementById("personal-dictionary") as HTMLDetailsElement | null;
+      if (dictionary) { dictionary.open = true; dictionary.scrollIntoView({ block: "nearest" }); }
+    }
+  } else { searchFeedback.textContent = "没有找到匹配设置"; searchFeedback.hidden = false; }
 });
 
 // Preview Stage Interactions

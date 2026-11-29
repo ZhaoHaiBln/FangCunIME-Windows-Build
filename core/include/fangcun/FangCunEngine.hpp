@@ -55,6 +55,8 @@ public:
     void prepare(InputScheme scheme);
     void learn(std::string_view text);
     void clearLearning();
+    // Refresh caches after companion edits; this never clears or rewrites durable user data.
+    void reloadUserData();
 
     UserStore& userStore() { return userStore_; }
     DictionaryRepository& dictionary() { return dictionary_; }

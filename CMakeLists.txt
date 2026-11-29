@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-project(FangCunIMEWindows VERSION 0.6.7 LANGUAGES CXX C)
+project(FangCunIMEWindows VERSION 0.6.9 LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -101,11 +101,14 @@ if(FANGCUN_BUILD_TSF)
         tsf/src/SettingsStore.cpp
         tsf/src/SettingsWindow.cpp
         tsf/src/CustomSkinCache.cpp
+        tsf/src/LangBarButton.cpp
+        tsf/res/FangCunTSF.rc
         tsf/src/FangCunTSF.def
     )
 
     target_include_directories(FangCunTSF PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/tsf/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tsf/res"
     )
 
     target_compile_definitions(FangCunTSF PRIVATE

@@ -31,21 +31,21 @@ struct WinThemeSpec {
     WinPalette dark;
 };
 
-// The application has a neutral emergency appearance only. Named skins and
-// their palettes are supplied by validated .fcskin files.
+// Package-free redesigned appearance. Validated .fcskin palettes continue to
+// replace these defaults; legacy IDs below remain layout bases, not skins.
 inline constexpr WinPalette SYSTEM_LIGHT{
-    0xFFF3F3F3, 0xFFE9E9E9, 0xFFB8B8B8, 0xFFB8B8B8, 0xFF202020, 0xFF606060,
-    0xFF404040, 0xFFFFFFFF, 0xFF404040, 0xFFFFFFFF, 0x00000000,
+    0xFFFCFCFF, 0xFFFCFCFF, 0xFFD7DCEA, 0xFFEDF0F6, 0xFF1A2140, 0xFF6D7598,
+    0xFF3046A8, 0xFFFFFFFF, 0xFF3046A8, 0xFFFFFFFF, 0x00000000,
 };
 inline constexpr WinPalette SYSTEM_DARK{
-    0xFF181818, 0xFF303030, 0xFF626262, 0xFF626262, 0xFFF0F0F0, 0xFFB0B0B0,
-    0xFFD0D0D0, 0xFF181818, 0xFFD0D0D0, 0xFF181818, 0x00000000,
+    0xFF1E243A, 0xFF1E243A, 0xFF343C5E, 0xFF343C5E, 0xFFEEF1FA, 0xFFAEB8DE,
+    0xFF8FA3FF, 0xFF0F1528, 0xFF8FA3FF, 0xFF0F1528, 0x00000000,
 };
 inline constexpr WinThemeSpec THEME_SYSTEM_DEFAULT{
     "system_default", {1, 0, false, 0.0f}, SYSTEM_LIGHT, SYSTEM_DARK,
 };
 // The four legacy IDs are layout bases in .fcskin v1, not selectable skins.
-// Until a local file finishes loading, every base uses neutral colors.
+// Until a local file finishes loading, every base uses the system appearance.
 inline constexpr WinThemeSpec THEME_WOOD_TYPE{
     "wood_type", {1, 0, false, 0.0f}, SYSTEM_LIGHT, SYSTEM_DARK,
 };
