@@ -1,5 +1,5 @@
 #define MyAppName "方寸输入法"
-#define MyAppVersion "0.6.10"
+#define MyAppVersion "0.6.11"
 #define MyAppPublisher "FangCunIME"
 #define MyAppURL "https://github.com/ZhaoHaiBln/FangCunIME-Windows-Build"
 #ifndef MySourceDir
@@ -23,6 +23,8 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
 WizardStyle=modern
+SetupIconFile={#SourcePath}\..\tsf\res\fangcun.ico
+WizardSmallImageFile={#SourcePath}\brand\wizard-small-55.png,{#SourcePath}\brand\wizard-small-110.png
 CloseApplications=yes
 RestartApplications=no
 

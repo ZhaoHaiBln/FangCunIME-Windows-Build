@@ -1,5 +1,6 @@
 #include "ResourceIds.h"
 
+// Keep the application icon first: RegisterProfile uses icon ordinal 0.
 IDI_FANGCUN ICON "fangcun.ico"
 IDI_CHINESE ICON "zh.ico"
 IDI_ENGLISH_LIGHT ICON "en_light.ico"

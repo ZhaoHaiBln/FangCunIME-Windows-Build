@@ -4,6 +4,7 @@
 #include "Guid.hpp"
 
 #include <new>
+#include <cwchar>
 
 namespace fangcun::tsf {
 
@@ -442,10 +443,21 @@ bool TextService::createMessageWindow() {
 
     msgHwnd_ = CreateWindowExW(0, kMsgWndClass, L"", 0, 0, 0, 0, 0,
                                HWND_MESSAGE, nullptr, g_hInstance, this);
+    if (msgHwnd_) {
+        // HWND_MESSAGE intentionally remains the companion/async endpoint, but
+        // message-only windows do not receive system-wide theme broadcasts.
+        // This separate, never-shown window only refreshes the language icon.
+        themeHwnd_ = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            kMsgWndClass, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, g_hInstance, this);
+    }
     return msgHwnd_ != nullptr;
 }
 
 void TextService::destroyMessageWindow() {
+    if (themeHwnd_) {
+        DestroyWindow(themeHwnd_);
+        themeHwnd_ = nullptr;
+    }
     if (msgHwnd_) {
         DestroyWindow(msgHwnd_);
         msgHwnd_ = nullptr;
@@ -460,6 +472,16 @@ LRESULT CALLBACK TextService::msgWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
     } else {
         self = reinterpret_cast<TextService*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    }
+
+    if (self && hwnd == self->themeHwnd_) {
+        if (msg == WM_THEMECHANGED || msg == WM_SYSCOLORCHANGE ||
+            (msg == WM_SETTINGCHANGE && (!lp ||
+                std::wcscmp(reinterpret_cast<const wchar_t*>(lp), L"ImmersiveColorSet") == 0))) {
+            self->updateLanguageBar();
+            return 0;
+        }
+        return DefWindowProcW(hwnd, msg, wp, lp);
     }
 
     if (self && msg == WM_ASYNC_CANDIDATES) {

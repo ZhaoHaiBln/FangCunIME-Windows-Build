@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-project(FangCunIMEWindows VERSION 0.6.10 LANGUAGES CXX C)
+project(FangCunIMEWindows VERSION 0.6.11 LANGUAGES CXX C)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -90,6 +90,14 @@ if(FANGCUN_BUILD_TSF)
     if(NOT WIN32)
         message(FATAL_ERROR "FANGCUN_BUILD_TSF is only supported on Windows.")
     endif()
+
+    # ICO-only updates must rebuild the native resource object.
+    set_property(SOURCE tsf/res/FangCunTSF.rc APPEND PROPERTY OBJECT_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/tsf/res/fangcun.ico"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tsf/res/zh.ico"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tsf/res/en_light.ico"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tsf/res/en_dark.ico"
+    )
 
     add_library(FangCunTSF SHARED
         tsf/src/DllMain.cpp

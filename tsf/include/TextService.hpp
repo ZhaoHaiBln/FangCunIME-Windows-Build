@@ -121,6 +121,7 @@ private:
     TfGuidAtom displayAttrAtom_ = TF_INVALID_GUIDATOM;
 
     HWND msgHwnd_ = nullptr;
+    HWND themeHwnd_ = nullptr; // Hidden top-level recipient of system theme broadcasts.
     AppSettings settings_;
     std::unique_ptr<FangCunEngine> engine_;
     std::unique_ptr<KeyHandler> keyHandler_;

@@ -2,7 +2,7 @@ name: FangCun IME Windows Direct Build
 
 "on":
   push:
-    branches: [ codex/windows-mechanical-0.6.10 ]
+    branches: [ codex/windows-brand-0.6.11 ]
     paths: [ .github/workflows/build-direct.yml ]
   workflow_dispatch:
 
@@ -67,6 +67,16 @@ jobs:
           Copy-Item THIRD_PARTY_NOTICES.md dist/
           Copy-Item licenses/rime-ice-LICENSE.txt dist/
 
+      - name: Verify installed application icon resources
+        shell: pwsh
+        run: |
+          $sourceMark = (Get-FileHash app/public/brand/icon-small.svg -Algorithm SHA256).Hash
+          $builtMark = (Get-FileHash app/dist/brand/icon-small.svg -Algorithm SHA256).Hash
+          if ($builtMark -cne $sourceMark) {
+            throw "The bundled settings logo differs from the supplied SVG"
+          }
+          python installer/verify-brand-resources.py --ico tsf/res/fangcun.ico --tauri dist/FangCunSettings.exe --tsf dist/FangCunTSF.dll --sizes 16 20 24 32 48 256
+
       - name: Build Inno Setup Installer (.exe)
         shell: pwsh
         run: |
@@ -76,11 +86,16 @@ jobs:
           }
           & $iscc /DMySourceDir="$PWD\dist" /O"$PWD\out" "installer\FangCunIME.iss"
 
+      - name: Verify installer icon resources
+        shell: pwsh
+        run: |
+          python installer/verify-brand-resources.py --ico tsf/res/fangcun.ico --setup out/FangCunIME-0.6.11-win64-setup.exe
+
       - name: Deliver only validated setup EXE to approved temporary service
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $packageName = "FangCunIME-0.6.10-win64-setup.exe"
+          $packageName = "FangCunIME-0.6.11-win64-setup.exe"
           $packageFile = Join-Path $PWD "out/$packageName"
           if (-not (Test-Path -LiteralPath $packageFile -PathType Leaf)) {
             throw "Expected setup EXE does not exist"
