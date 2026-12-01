@@ -1027,7 +1027,6 @@ void CandidateWindow::onPaint() {
                 renderTarget_->PopAxisAlignedClip();
             }
             const bool isReference = skin_ != SkinPreset::Brutal;
-            const bool showNumbers = !custom || skin_ == SkinPreset::Terminal || skin_ == SkinPreset::Brutal;
             if (single) {
                 fill(rect(codeRight - 1.5f, edge, codeRight, bottom), palette.accent);
             } else if (skin_ != SkinPreset::Typewriter) {
@@ -1084,13 +1083,12 @@ void CandidateWindow::onPaint() {
                 std::wstring number = std::to_wstring(local + 1);
                 if (skin_ == SkinPreset::Brutal) number = L"[" + number + L"]";
                 const float indexX = cell.left + (vertical ? 14.0f : kCandidateIndexInset);
-                const float wordX = showNumbers ? (indexX + candidateIndexWidth(metrics)) : (cell.left + (vertical ? 14.0f : 10.0f));
+                const float wordX = indexX + candidateIndexWidth(metrics);
                 const bool hasCode = vertical && active && !preedit.empty() && !isReference;
                 const float wordRight = cell.right - kCandidateTrailingPadding - (hasCode ? kAuxiliaryCodeWidth : 0.0f);
-                if (showNumbers) {
-                    text(number, indexFormat_, rect(indexX, y, wordX, cell.bottom),
-                        active ? (custom ? palette.candidateActiveText : darkMode_ ? 0xFF2B3670 : 0xFFC9D2FF) : palette.textSecondary);
-                }
+                // Desktop 1-9 shortcuts remain visible in every skin and layout.
+                text(number, indexFormat_, rect(indexX, y, wordX, cell.bottom),
+                    active ? (custom ? palette.candidateActiveText : darkMode_ ? 0xFF2B3670 : 0xFFC9D2FF) : palette.textSecondary);
                 text(word, format, rect(wordX, y, wordRight, cell.bottom),
                     active ? palette.candidateActiveText : pending_ ? palette.textSecondary : palette.textPrimary);
                 if (hasCode) text(L"[" + preedit + L"]", indexFormat_,
