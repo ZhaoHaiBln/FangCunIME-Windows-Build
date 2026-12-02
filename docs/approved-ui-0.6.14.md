@@ -15,3 +15,9 @@
 - 未在用户电脑安装，未执行微信/浏览器等真实宿主、真实录音或付费 AI 服务验收。Windows 安装器沿用现有构建流程，没有新增 Authenticode 代码签名。
 
 设计复核遵循用户指定的 dickwu/apple-design-skill（ab027f02f51572fcf494cbc182dd26b888a1d2bd），适用其可读性、层级、交互与动态效果原则，保留 Windows 平台行为。原三套配色不被所谓苹果固定配色替换。
+
+### 实际 Windows CI 结果
+
+提交 `c39d7b7f402b833416d0b36fe72243b290d84ad0` 的 [构建 46922275776](https://github.com/ZhaoHaiBln/FangCunIME-Windows-Build/actions/runs/46922275776) 已成功完成：Windows Release C++/TSF 编译、6/6 CTest（含原生候选布局）、Tauri Release、三原包导入/选择/重载/删除 Rust 测试 1/1、已编译图标资源和 Inno Setup 安装器校验通过。Rust 其余96项在此轮过滤未运行，不声称全量Rust测试通过。
+
+安装器 `FangCunIME-0.6.14-win64-setup.exe`：48,622,115 字节，SHA-256 `aae79398038d14d58f7dfb98e257844ba830745f0849d6014609ff2bfbd34c2a`。同提交重复发起的 dispatch 运行46922607788已主动取消，以上结果仅指完成的 push 运行。
