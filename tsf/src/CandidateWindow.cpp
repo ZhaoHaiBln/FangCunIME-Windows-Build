@@ -1,7 +1,5 @@
 #include "CandidateWindow.hpp"
 #include "DllMain.hpp"
-#include "SquareWindow.hpp"
-#include "BuiltinStyleDrawing.hpp"
 #include "fangcun/CandidateCellLayout.hpp"
 
 #include <algorithm>
@@ -14,16 +12,12 @@ namespace {
 
 constexpr wchar_t kCandidateWndClass[] = L"FangCunCandidateWindowClass";
 constexpr wchar_t kUiFontFamily[] = L"Microsoft YaHei UI";
-constexpr float kCandidateTrailingPadding = 6.0f;
-constexpr float kAuxiliaryCodeWidth = 74.0f;
-constexpr float kLegacyPagerButtonWidth = 20.0f;
+constexpr float kCandidateTrailingPadding = 12.0f;
+constexpr float kStripPadding = 5.0f;
+constexpr float kStripBorder = 1.0f;
 
-constexpr float kCandidateIndexInset = 6.0f;
-constexpr float kStockWindowRadiusDp = 10.0f;
-constexpr float kStockCandidateRadiusDp = 6.0f;
-constexpr float kDesktopSelectionRadiusDp = 4.0f;
-constexpr float kDesktopSelectionInsetXDp = 2.0f;
-constexpr float kDesktopSelectionInsetYDp = 3.0f;
+constexpr float kStockWindowRadiusDp = 12.0f;
+constexpr float kStockCandidateRadiusDp = 8.0f;
 
 // Runtime lookup keeps Windows 10 support and adds no new DLL dependency.
 void preferRoundedCandidateWindow(HWND window) {
@@ -37,22 +31,6 @@ void preferRoundedCandidateWindow(HWND window) {
         constexpr DWORD rounded = 2;
         setAttribute(window, cornerPreference, &rounded, sizeof(rounded));
     }
-}
-
-float candidateIndexWidth(const SharpIme::WinMetrics& metrics, bool desktop) {
-    if (desktop) return kDesktopCandidateIndexWidth;
-    return metrics.hardShadowOffsetPx > 0 ? 23.0f : 14.0f;
-}
-
-float candidateIndexInset(bool vertical, bool desktop) {
-    return vertical ? (desktop ? 10.0f : 14.0f) : kCandidateIndexInset;
-}
-
-ColorArgb readableCandidateCaret(ColorArgb accent, ColorArgb header, ColorArgb codeInk) {
-    const float a = accent.relativeLuminance();
-    const float b = header.relativeLuminance();
-    const float contrast = (std::max(a, b) + .05f) / (std::min(a, b) + .05f);
-    return contrast >= 3.0f ? accent : codeInk;
 }
 
 template <typename T>
@@ -154,10 +132,12 @@ float measureTextHeightDip(IDWriteFactory* factory, IDWriteTextFormat* format, c
 CandidateWindow::CandidateWindow(
     SelectCallback onSelect,
     SettingsCallback onOpenSettings,
-    PageCallback onPageChange)
+    PageCallback onPageChange,
+    PageSizeCallback onPageSize)
     : onSelect_(std::move(onSelect)),
       onOpenSettings_(std::move(onOpenSettings)),
-      onPageChange_(std::move(onPageChange)) {}
+      onPageChange_(std::move(onPageChange)),
+      onPageSize_(std::move(onPageSize)) {}
 
 CandidateWindow::~CandidateWindow() {
     destroy();
@@ -244,7 +224,7 @@ bool CandidateWindow::create(HWND parentOwner) {
         this);
 
     if (!hwnd_) return false;
-    preferSquareWindow(hwnd_);
+    preferRoundedCandidateWindow(hwnd_);
     dpi_ = queryDpiForWindow(hwnd_);
     recomputeHeaderBudget();
     recalculateSize();
@@ -283,7 +263,7 @@ void CandidateWindow::setCustomSkin(const std::filesystem::path& root, const std
     skin_ = SkinPreset::SystemDefault;
     customSkin_.reset(); builtinSkin_.reset(); builtinId_.clear(); builtinHash_.clear(); releaseCustomBitmaps();
     if (!id.empty() && !customCache_) customCache_ = std::make_unique<CustomSkinCache>();
-    if (customCache_) customCache_->request(hwnd_, root, id, hash, dark);
+    if (customCache_) customCache_->request(hwnd_, root, id, hash, dark, false);
     if (hwnd_) {
         if (id.empty()) {
             recomputeHeaderBudget(); recalculateSize();
@@ -462,9 +442,8 @@ void CandidateWindow::recomputeHeaderBudget() {
     const wchar_t* codeFont = !customSkin_ || mono ? L"Consolas" : serif ? L"Georgia" : kUiFontFamily;
     const wchar_t* indexFont = !customSkin_ || mono ? L"Consolas" : kUiFontFamily;
     const std::array<std::wstring_view, 3> fonts{candidateFont, codeFont, indexFont};
-    const bool desktop = customSkin_ && usesDesktopCandidateStyle(customSkin_->spec.id);
-    const float firstSize = desktop ? desktopFirstCandidateSize(firstCandidateSize_) : static_cast<float>(firstCandidateSize_);
-    const float indexSize = static_cast<float>(HeaderMetricsSpec::kCandidateIndexSp + (desktop || !customSkin_ ? 2 : 0));
+    const float firstSize = desktopFirstCandidateSize(firstCandidateSize_);
+    const float indexSize = 11.0f;
     // An imported file can change the effective face or scale without changing the base.
     if (lastBudgetSkin_ == skin_ && lastBudgetFirstSize_ == firstCandidateSize_ &&
         lastBudgetDpi_ == dpi_ && lastBudgetFonts_ == fonts &&
@@ -492,7 +471,7 @@ void CandidateWindow::recomputeHeaderBudget() {
 
     makeFormat(static_cast<float>(HeaderMetricsSpec::kCodeSp + 1), DWRITE_FONT_WEIGHT_MEDIUM, &codeFormat_, codeFont);
     makeFormat(firstSize, DWRITE_FONT_WEIGHT_MEDIUM, &primaryFormat_, candidateFont);
-    makeFormat(static_cast<float>(HeaderMetricsSpec::kOtherCandidateSp), DWRITE_FONT_WEIGHT_NORMAL, &secondaryFormat_, candidateFont);
+    makeFormat(firstSize, DWRITE_FONT_WEIGHT_NORMAL, &secondaryFormat_, candidateFont);
     makeFormat(indexSize, DWRITE_FONT_WEIGHT_NORMAL, &indexFormat_, indexFont);
 
     const DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
@@ -537,7 +516,7 @@ void CandidateWindow::computePageBounds(
         totalPages = 0;
         return;
     }
-    size_t ps = (pageSize_ >= 5 && pageSize_ <= 9) ? pageSize_ : kPageSize;
+    size_t ps = (pageSize_ >= 1 && pageSize_ <= 9) ? pageSize_ : kPageSize;
     totalPages = (totalCount + ps - 1) / ps;
     size_t safeSelected = (selectedIndex_ >= 0 && static_cast<size_t>(selectedIndex_) < totalCount)
         ? static_cast<size_t>(selectedIndex_)
@@ -572,110 +551,61 @@ void CandidateWindow::recalculateSize() {
         return;
     }
 
-    const bool desktop = customSkin_ && usesDesktopCandidateStyle(customSkin_->spec.id);
-    const bool standalone = customSkin_ && usesStandaloneDesktopCandidateStyle(customSkin_->spec.id);
-    const auto& style = sharpTheme(standalone ? SkinPreset::SystemDefault : skin_).metrics;
-    const bool vertical = layout_ == CandidateLayout::Vertical;
-    const bool single = layout_ == CandidateLayout::SingleRow;
-    const float rowHeight = std::max(layout_ == CandidateLayout::DoubleRow ? 36.0f : 32.0f, candidateHeightDp_);
+    // The host composition owns all preedit text. Its length must never grow
+    // this window or reserve an invisible first column.
+    singleCodeWidth_ = 0.0f;
+    // Constrain in logical pixels to the caret monitor, including high-DPI
+    // desktops. Text ellipsizes; its numbered hit target remains in the strip.
+    float maximumWidth = 760.0f;
+    MONITORINFO monitor{sizeof(MONITORINFO)};
+    const HMONITOR handle = MonitorFromRect(&lastCaretRect_, MONITOR_DEFAULTTONEAREST);
+    if (handle && GetMonitorInfoW(handle, &monitor)) {
+        maximumWidth = std::min(maximumWidth,
+            static_cast<float>(monitor.rcWork.right - monitor.rcWork.left) * 96.0f / dpi_ - 20.0f);
+    }
+    maximumWidth = std::max(maximumWidth, 160.0f);
+    const float textSize = primaryFormat_ ? primaryFormat_->GetFontSize() : 18.0f;
+    pageSize_ = compactCandidatePageSize(preferredPageSize_, maximumWidth, textSize);
+    if (onPageSize_) onPageSize_(pageSize_);
     size_t start = 0, end = 0, page = 0, pages = 0;
     computePageBounds(start, end, page, pages);
-
-    const bool codeMarker = customSkin_ && !standalone && (desktop || skin_ != SkinPreset::Brutal);
-    const auto code = (codeMarker ? L"> " : L"") + utf8ToWide(composing_);
-    const float codeWidth = measureTextWidthDip(dwriteFactory_, codeFormat_, code);
-    singleCodeWidth_ = std::clamp(codeWidth + (desktop ? 27.0f : 25.0f), 82.0f, 190.0f);
-    const float pagerButtonWidth = desktop ? kDesktopPagerButtonWidth : kLegacyPagerButtonWidth;
-    const float pagerWidth = !vertical && pages > 1 ? pagerButtonWidth * 2.0f : 0.0f;
-    const float inset = candidateIndexInset(vertical && desktop, desktop);
-    const float candidatePadding = inset + candidateIndexWidth(style, desktop) + kCandidateTrailingPadding;
-    float contentWidth = pagerWidth;
+    const float pagerWidth = pages > 1 ? kDesktopPagerButtonWidth * 2.0f + 6.0f : 0.0f;
+    const float candidatePadding = 12.0f + kDesktopCandidateIndexWidth + kCandidateTrailingPadding;
     horizontalCellWidths_.clear();
-    if (!vertical) horizontalCellWidths_.reserve(end - start);
+    horizontalCellWidths_.reserve(end - start);
+    float contentWidth = pagerWidth;
     for (size_t index = start; index < end; ++index) {
         const float wordWidth = measureTextWidthDip(dwriteFactory_, index == start ? primaryFormat_ : secondaryFormat_,
             utf8ToWide(candidates_[index]));
         const float itemWidth = std::ceil(wordWidth) + candidatePadding;
-        if (vertical) contentWidth = std::max(contentWidth, itemWidth + (desktop ? 0.0f : kAuxiliaryCodeWidth));
-        else {
-            horizontalCellWidths_.push_back(itemWidth);
-            contentWidth += itemWidth;
-        }
+        horizontalCellWidths_.push_back(itemWidth);
+        contentWidth += itemWidth;
     }
-    const float border = static_cast<float>(style.outerBorderWidthPx);
-    const float shadow = static_cast<float>(style.hardShadowOffsetPx);
-    const bool isReference = skin_ != SkinPreset::Brutal;
-    const float topChrome = 0.0f;
-    const float verticalFooter = vertical && (pages > 1 || (!desktop && !isReference)) ? 24.0f : 4.0f;
-    float totalHeight = single ? rowHeight : codeHeightDp_ + rowHeight + topChrome;
-    if (vertical) totalHeight = topChrome + codeHeightDp_ + rowHeight * std::max<size_t>(1, end - start) + verticalFooter;
-    if (single) contentWidth += singleCodeWidth_;
-    else contentWidth = std::max(contentWidth, codeWidth + 64.0f);
-    float totalHDp = totalHeight + border * 2.0f + shadow;
-    const float fittedWidth = std::clamp(contentWidth, vertical ? 196.0f : 220.0f, vertical ? 380.0f : 760.0f);
-    if (single) singleCodeWidth_ = std::min(singleCodeWidth_, fittedWidth - pagerWidth - 70.0f);
-    if (!vertical) {
-        fitHorizontalCandidateWidths(horizontalCellWidths_, fittedWidth - pagerWidth - (single ? singleCodeWidth_ : 0.0f));
-    }
-    const float clampedWDp = fittedWidth + border * 2.0f + shadow;
-
-    int newW = static_cast<int>(std::ceil(dpToPx(clampedWDp)));
-    int newH = static_cast<int>(std::ceil(dpToPx(totalHDp)));
-
+    const float padding = (kStripPadding + kStripBorder) * 2.0f;
+    const float fittedWidth = std::clamp(contentWidth, 80.0f, maximumWidth - padding);
+    fitCompactCandidateWidths(horizontalCellWidths_, fittedWidth - pagerWidth, 40.0f + textSize + 2.0f);
+    const float rowHeight = std::max(34.0f, candidateHeightDp_ + 4.0f);
+    const int newW = static_cast<int>(std::ceil(dpToPx(fittedWidth + padding)));
+    const int newH = static_cast<int>(std::ceil(dpToPx(rowHeight + padding)));
     if (newW != width_ || newH != height_) {
         width_ = newW;
         height_ = newH;
-        SetWindowPos(hwnd_, nullptr, 0, 0, width_, height_,
-                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(hwnd_, nullptr, 0, 0, width_, height_, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         if (renderTarget_) {
             renderTarget_->SetDpi(static_cast<FLOAT>(dpi_), static_cast<FLOAT>(dpi_));
             renderTarget_->Resize(D2D1::SizeU(
-                static_cast<UINT32>(std::max(1, width_)),
-                static_cast<UINT32>(std::max(1, height_))));
+                static_cast<UINT32>(std::max(1, width_)), static_cast<UINT32>(std::max(1, height_))));
         }
     }
-
-    // Use the same post-DPI-rounded plate and reserved label areas as onPaint.
-    // This is display-only; the original code still determines all layout sizes.
-    const float plateWidth = static_cast<float>(width_) * 96.0f / static_cast<float>(dpi_) - shadow;
-    const float codeRight = single ? border + singleCodeWidth_ : plateWidth - border;
-    const bool showPageCount = pages > 1 || (!desktop && !isReference);
-    const auto header = desktopCandidateHeaderBounds(border, codeRight, !single && showPageCount);
-    const float codeLeft = desktop ? header.codeLeft : border + 9.0f;
-    const float textRight = desktop ? header.codeRight : codeRight - (single ? 9.0f : (showPageCount ? 43.0f : 8.0f));
-    const float caretWidth = desktop ? 1.5f : skin_ == SkinPreset::Typewriter ? 2.6f : (skin_ == SkinPreset::WoodType ? 1.2f : 2.0f);
-    const float caretSpace = !desktop && skin_ == SkinPreset::Terminal ? 0.0f : 4.0f + caretWidth;
-    visibleCode_ = fitPreeditTail(code, textRight - codeLeft - caretSpace,
-        [this](const std::wstring& value) { return measureTextWidthDip(dwriteFactory_, codeFormat_, value); });
-    visibleCodeWidthDp_ = measureTextWidthDip(dwriteFactory_, codeFormat_, visibleCode_);
     updateWindowRegion();
 }
 
 void CandidateWindow::updateWindowRegion() {
     if (!hwnd_) return;
-    const bool standalone = customSkin_ && usesStandaloneDesktopCandidateStyle(customSkin_->spec.id);
-    if (!customSkin_ || standalone) {
-        const float radiusDp = standalone ? kStandaloneDesktopCandidateRadius : kStockWindowRadiusDp;
-        const int radius = toastActive_ ? height_ / 2 : static_cast<int>(std::lround(dpToPx(radiusDp)));
-        HRGN region = CreateRoundRectRgn(0, 0, width_ + 1, height_ + 1, radius * 2, radius * 2);
-        if (region && !SetWindowRgn(hwnd_, region, TRUE)) DeleteObject(region);
-        preferRoundedCandidateWindow(hwnd_);
-        return;
-    }
-    const int shadow = toastActive_ ? 0 : scaleForDpi(sharpTheme(skin_).metrics.hardShadowOffsetPx);
-    if (shadow > 0 && width_ > shadow && height_ > shadow) {
-        HRGN face = CreateRectRgn(0, 0, width_ - shadow, height_ - shadow);
-        HRGN offset = CreateRectRgn(shadow, shadow, width_, height_);
-        if (face && offset && CombineRgn(face, face, offset, RGN_OR) != ERROR &&
-            SetWindowRgn(hwnd_, face, TRUE)) {
-            face = nullptr; // Windows owns the region after a successful call.
-        }
-        if (face) DeleteObject(face);
-        if (offset) DeleteObject(offset);
-    } else {
-        SetWindowRgn(hwnd_, nullptr, TRUE);
-    }
-    preferSquareWindow(hwnd_);
+    const int radius = toastActive_ ? height_ / 2 : static_cast<int>(std::lround(dpToPx(kStockWindowRadiusDp)));
+    HRGN region = CreateRoundRectRgn(0, 0, width_ + 1, height_ + 1, radius * 2, radius * 2);
+    if (region && !SetWindowRgn(hwnd_, region, TRUE)) DeleteObject(region);
+    preferRoundedCandidateWindow(hwnd_);
 }
 
 void CandidateWindow::moveNearCaret(const RECT& caretRect) {
@@ -720,10 +650,13 @@ void CandidateWindow::moveNearCaret(const RECT& caretRect) {
         }
     }
 
+    const auto previousMonitor = MonitorFromRect(&lastCaretRect_, MONITOR_DEFAULTTONEAREST);
+    const auto currentMonitor = MonitorFromRect(&resolved, MONITOR_DEFAULTTONEAREST);
     lastCaretRect_ = resolved;
     lastCaretFgWnd_ = fg;
     hasCaretRect_ = isValidRect(resolved);
     if (!hwnd_) return;
+    if (previousMonitor != currentMonitor) recalculateSize();
 
     int x = resolved.left;
     int y = resolved.bottom + scaleForDpi(6);
@@ -891,7 +824,7 @@ void CandidateWindow::onLButtonDown(int x, int y) {
 
 void CandidateWindow::updateHover(int x, int y, bool inside) {
     int hovered = -1;
-    if (inside && !customSkin_ && !pending_) {
+    if (inside && !pending_) {
         TRACKMOUSEEVENT tracking{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd_, 0};
         TrackMouseEvent(&tracking);
         const POINT point{x, y};
@@ -908,25 +841,6 @@ void CandidateWindow::updateHover(int x, int y, bool inside) {
     }
 }
 
-void CandidateWindow::drawTianzigeLogoD2D(float x, float y, float size) {
-    if (!renderTarget_) return;
-    ID2D1SolidColorBrush* brush = nullptr;
-    if (FAILED(renderTarget_->CreateSolidColorBrush(toD2DColor(BrandMark::CreamBackground), &brush)) || !brush) return;
-    renderTarget_->FillRectangle(D2D1::RectF(x, y, x + size, y + size), brush);
-    const float pad = std::max(2.0f, size * 0.16f);
-    const float stroke = std::max(1.0f, size * 0.06f);
-    brush->SetColor(toD2DColor(BrandMark::FrameColor));
-    renderTarget_->DrawRectangle(D2D1::RectF(x + pad, y + pad, x + size - pad, y + size - pad), brush, stroke);
-    brush->SetColor(toD2DColor(BrandMark::FrameColor.withAlpha(0.45f)));
-    const float midX = x + size * 0.5f;
-    const float midY = y + size * 0.5f;
-    renderTarget_->DrawLine(D2D1::Point2F(midX, y + pad), D2D1::Point2F(midX, y + size - pad), brush, 0.8f);
-    renderTarget_->DrawLine(D2D1::Point2F(x + pad, midY), D2D1::Point2F(x + size - pad, midY), brush, 0.8f);
-    brush->SetColor(toD2DColor(BrandMark::CenterTerracotta));
-    renderTarget_->FillRectangle(D2D1::RectF(x + size * 0.4f, y + size * 0.4f, x + size * 0.6f, y + size * 0.6f), brush);
-    brush->Release();
-}
-
 void CandidateWindow::onPaint() {
     PAINTSTRUCT ps{};
     BeginPaint(hwnd_, &ps);
@@ -936,252 +850,116 @@ void CandidateWindow::onPaint() {
     }
 
     const auto* custom = customSkin_ ? &customSkin_->theme() : nullptr;
-    const bool desktop = customSkin_ && usesDesktopCandidateStyle(customSkin_->spec.id);
-    const bool standalone = customSkin_ && usesStandaloneDesktopCandidateStyle(customSkin_->spec.id);
-    const auto& metrics = sharpTheme(standalone ? SkinPreset::SystemDefault : skin_).metrics;
-    auto palette = custom ? skin::palette(*custom) : sharpPalette(skin_, darkMode_);
-    const bool vertical = layout_ == CandidateLayout::Vertical;
-    const bool single = layout_ == CandidateLayout::SingleRow;
-    const float shadow = toastActive_ ? 0.0f : static_cast<float>(metrics.hardShadowOffsetPx);
-    const float w = width_ * 96.0f / dpi_ - shadow;
-    const float h = height_ * 96.0f / dpi_ - shadow;
-    const float edge = static_cast<float>(metrics.outerBorderWidthPx);
-    const float topChrome = 0.0f;
-    const float left = edge;
-    const float right = w - edge;
-    const float bottom = h - edge;
-    const float codeTop = edge + topChrome;
-    const float headerBottom = single ? bottom : codeTop + codeHeightDp_;
-    const float rowHeight = std::max(layout_ == CandidateLayout::DoubleRow ? 36.0f : 32.0f, candidateHeightDp_);
-    const auto rect = [](float l, float t, float r, float b) { return D2D1::RectF(l, t, r, b); };
     const auto color = ColorArgb::fromHex;
-    const auto originalChrome = skinColors(skin_, darkMode_);
-    const auto chrome = custom ? skin::colors(*custom) : originalChrome;
+    const auto role = [&](skin::ColorRole name, uint32_t light, uint32_t dark) {
+        return custom ? custom->color(name) : color(darkMode_ ? dark : light);
+    };
+    // Original pack colors with native desktop geometry. Phone key textures
+    // never stretch across the candidate row or become pager buttons.
+    const auto background = role(skin::ColorRole::CandidateBackground, 0xFFF2F3F5, 0xFF25272B);
+    const auto ink = role(skin::ColorRole::CandidateText, 0xFF1D1D1F, 0xFFF5F5F7);
+    const auto muted = role(skin::ColorRole::Muted, 0xFF626872, 0xFFBAC0CA);
+    const auto selection = role(skin::ColorRole::Selection, 0xFF39404C, 0xFFDFE3EA);
+    const auto selectedInk = role(skin::ColorRole::OnSelection, 0xFFFFFFFF, 0xFF1C2027);
+    const auto border = role(skin::ColorRole::Border, 0xFFCFD3DA, 0xFF535863);
+    const float w = width_ * 96.0f / dpi_, h = height_ * 96.0f / dpi_;
+    const float inset = kStripBorder + kStripPadding;
+    const float left = inset, right = w - inset, top = inset, bottom = h - inset;
+    const auto rect = [](float l, float t, float r, float b) { return D2D1::RectF(l, t, r, b); };
 
     candidateRects_.clear();
     candidateIndices_.clear();
     prevPageRect_ = nextPageRect_ = settingsRect_ = RECT{};
-
     renderTarget_->BeginDraw();
     renderTarget_->SetTransform(D2D1::Matrix3x2F::Identity());
+    renderTarget_->Clear(toD2DColor(background));
     ID2D1SolidColorBrush* brush = nullptr;
-    renderTarget_->CreateSolidColorBrush(toD2DColor(color(palette.windowBg)), &brush);
+    renderTarget_->CreateSolidColorBrush(toD2DColor(ink), &brush);
     if (brush) {
-        auto fill = [&](D2D1_RECT_F bounds, uint32_t argb) {
-            brush->SetColor(toD2DColor(color(argb)));
-            renderTarget_->FillRectangle(bounds, brush);
-        };
-        auto argb = [](ColorArgb c) -> uint32_t {
-            return (static_cast<uint32_t>(c.a) << 24) | (static_cast<uint32_t>(c.r) << 16) |
-                (static_cast<uint32_t>(c.g) << 8) | c.b;
-        };
-        auto text = [&](const std::wstring& label, IDWriteTextFormat* format, D2D1_RECT_F bounds,
-                        uint32_t argb, bool alignRight = false) {
+        const auto text = [&](const std::wstring& label, IDWriteTextFormat* format, D2D1_RECT_F bounds, ColorArgb foreground) {
             if (!format || bounds.right <= bounds.left || label.empty()) return;
-            brush->SetColor(toD2DColor(color(argb)));
-            if (alignRight) format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+            brush->SetColor(toD2DColor(foreground));
             renderTarget_->DrawText(label.c_str(), static_cast<UINT32>(label.size()), format, bounds,
                 brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
-            if (alignRight) format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
         };
-        auto hitRect = [&](D2D1_RECT_F r) -> RECT {
+        const auto hitRect = [&](D2D1_RECT_F r) -> RECT {
             return {std::lround(dpToPx(r.left)), std::lround(dpToPx(r.top)),
-                std::lround(dpToPx(r.right)), std::lround(dpToPx(r.bottom))};
+                    std::lround(dpToPx(r.right)), std::lround(dpToPx(r.bottom))};
         };
-
-        if (shadow > 0) fill(rect(shadow, shadow, w + shadow, h + shadow), palette.hardShadowColor);
-        const auto deck = custom ? custom->color(skin::ColorRole::Background) : chrome.keyboard;
-        fill(rect(0, 0, w, h), argb(deck));
-        drawCustomImage(skin::ImageRole::Deck, rect(0, 0, w, h));
-        if (custom && !standalone) {
-            brush->SetColor(toD2DColor(color(palette.windowOuterBorder)));
-            renderTarget_->DrawRectangle(rect(edge * .5f, edge * .5f, w - edge * .5f, h - edge * .5f), brush, edge);
-        }
-
         if (toastActive_ && composing_.empty()) {
-            if (custom) {
-                drawTianzigeLogoD2D(left + 8, (h - 20) * .5f, 20);
-                text(toastEnglish_ ? L"EN" : L"中", primaryFormat_, rect(left + 36, edge, right, bottom), palette.textPrimary);
-            } else {
-                // Fixed-size badge and label keep the toast independent of the
-                // user's enlarged first-candidate font and leave its HWND inactive.
-                constexpr uint32_t toastBackground = 0xFF151B33;
-                constexpr uint32_t toastBadge = 0xFFF2B33D;
-                fill(rect(0, 0, w, h), toastBackground);
-                const auto center = D2D1::Point2F(left + 18, h * .5f);
-                brush->SetColor(toD2DColor(color(toastBadge)));
-                renderTarget_->FillEllipse(D2D1::Ellipse(center, 10, 10), brush);
-                if (secondaryFormat_) secondaryFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-                text(toastEnglish_ ? L"A" : L"中", secondaryFormat_,
-                    rect(center.x - 10, center.y - 10, center.x + 10, center.y + 10), toastBackground);
-                if (secondaryFormat_) secondaryFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-                text(toastEnglish_ ? L"英文" : L"中文", secondaryFormat_, rect(left + 36, edge, right, bottom), 0xFFFFFFFF);
-            }
+            text(toastEnglish_ ? L"英文" : L"中文", primaryFormat_, rect(left + 10, 0, right, h), ink);
         } else {
+            const auto pulses = glowEngine_.buildRenderCircles(w, h, 1.0f, darkMode_,
+                custom ? custom->glow : skinMetrics(skin_).glowColors);
+            for (const auto& pulse : pulses) {
+                // Bright atmosphere stays beneath opaque selected cells and all
+                // glyphs. Engine expiry and the system motion preference stop it.
+                const D2D1_GRADIENT_STOP stops[] = {
+                    {0.0f, toD2DColor(pulse.innerColor)},
+                    {0.46f, toD2DColor(pulse.midColor)},
+                    {1.0f, toD2DColor(pulse.midColor.withAlpha(0.0f))},
+                };
+                ID2D1GradientStopCollection* stopsCollection = nullptr;
+                if (FAILED(renderTarget_->CreateGradientStopCollection(stops, 3, &stopsCollection))) continue;
+                ID2D1RadialGradientBrush* glow = nullptr;
+                const auto geometry = D2D1::RadialGradientBrushProperties(
+                    D2D1::Point2F(pulse.cx, pulse.cy), D2D1::Point2F(0, 0), pulse.radius, pulse.radius);
+                if (SUCCEEDED(renderTarget_->CreateRadialGradientBrush(geometry, stopsCollection, &glow))) {
+                    renderTarget_->FillRectangle(rect(0, 0, w, h), glow);
+                    glow->Release();
+                }
+                stopsCollection->Release();
+            }
             size_t start = 0, end = 0, page = 0, pages = 0;
             computePageBounds(start, end, page, pages);
-            const std::wstring pageLabel = std::to_wstring(page + 1) + L"/" + std::to_wstring(std::max<size_t>(1, pages));
-            const float codeRight = single ? left + singleCodeWidth_ : right;
-            const auto candidateArea = rect(left, edge, right, bottom);
-            fill(candidateArea, palette.windowBg);
-            drawCustomImage(skin::ImageRole::Candidates, candidateArea);
-            const auto header = rect(left, edge, single ? codeRight : right, headerBottom);
-            fill(header, custom ? argb(custom->color(skin::ColorRole::Toolbar)) : palette.windowHeaderBg);
-            drawCustomImage(skin::ImageRole::Toolbar, header);
-            const auto codeArea = rect(left, codeTop, codeRight, headerBottom);
-            drawCustomImage(skin::ImageRole::Code, codeArea);
-
-            const auto pulses = glowEngine_.buildRenderCircles(w, h, 1.0f, darkMode_, custom ? custom->glow : skinMetrics(skin_).glowColors);
-            if (!pulses.empty()) {
-                const auto surface = rect(left, edge, right, bottom);
-                renderTarget_->PushAxisAlignedClip(surface, D2D1_ANTIALIAS_MODE_ALIASED);
-                for (const auto& pulse : pulses) {
-                    // Paint under the glyphs and selection within the local component bounds.
-                    const auto center = D2D1::Point2F(pulse.cx, pulse.cy);
-                    const D2D1_GRADIENT_STOP stops[] = {
-                        {0.0f, toD2DColor(pulse.innerColor.withAlpha(pulse.innerColor.a / 390.0f))},
-                        {0.46f, toD2DColor(pulse.midColor.withAlpha(pulse.midColor.a / 390.0f))},
-                        {1.0f, toD2DColor(pulse.midColor.withAlpha(0.0f))},
-                    };
-                    ID2D1GradientStopCollection* colors = nullptr;
-                    if (FAILED(renderTarget_->CreateGradientStopCollection(stops, 3, &colors))) continue;
-                    ID2D1RadialGradientBrush* glow = nullptr;
-                    const auto geometry = D2D1::RadialGradientBrushProperties(center, D2D1::Point2F(0, 0), pulse.radius, pulse.radius);
-                    if (SUCCEEDED(renderTarget_->CreateRadialGradientBrush(geometry, colors, &glow))) {
-                        renderTarget_->FillRectangle(surface, glow);
-                        glow->Release();
-                    }
-                    colors->Release();
-                }
-                renderTarget_->PopAxisAlignedClip();
-            }
-            const bool isReference = skin_ != SkinPreset::Brutal;
-            const auto dividerInk = desktop ? argb(color(palette.innerDivider).withAlpha(.45f)) : palette.innerDivider;
-            if (single) {
-                const float separatorWidth = desktop ? 1.0f : 1.5f;
-                fill(rect(codeRight - separatorWidth, edge, codeRight, bottom), desktop ? dividerInk : palette.accent);
-            } else if (desktop || skin_ != SkinPreset::Typewriter) {
-                const float divInset = standalone ? 10.0f : (desktop || isReference ? 8.0f : 0.0f);
-                fill(rect(left + divInset, headerBottom - 1, right - divInset, headerBottom), dividerInk);
-            }
-
-            const bool showPageCount = pages > 1 || (!desktop && !isReference);
-            const auto headerBounds = desktopCandidateHeaderBounds(left, codeRight, !single && showPageCount);
-            const float codeX = desktop ? headerBounds.codeLeft : left + 9.0f;
-            const float labelRight = desktop ? headerBounds.codeRight : codeRight - (single ? 9.0f : (showPageCount ? 43.0f : 8.0f));
-            const std::wstring preedit = utf8ToWide(composing_);
-            const auto codeInk = custom ? argb(custom->color(skin::ColorRole::CodeText)) : palette.textSecondary;
-            const auto secondaryInk = skin_ == SkinPreset::Terminal ? palette.textSecondary : argb(chrome.secondary);
-            text(visibleCode_, codeFormat_, rect(codeX, codeTop, labelRight, headerBottom), codeInk);
-            if (desktop || skin_ != SkinPreset::Terminal) {
-                const float caretW = desktop ? 1.5f : skin_ == SkinPreset::Typewriter ? 2.6f : (skin_ == SkinPreset::WoodType ? 1.2f : 2.0f);
-                const float caret = std::min(labelRight - caretW, codeX + visibleCodeWidthDp_ + 4.0f);
-                const auto caretInk = desktop ? argb(readableCandidateCaret(color(palette.accent),
-                    color(palette.windowHeaderBg), color(codeInk))) :
-                    custom ? palette.accent : darkMode_ ? 0xFFF5C15A : 0xFFE9A520;
-                fill(rect(caret, (headerBottom + codeTop - 15) / 2, caret + caretW, (headerBottom + codeTop + 15) / 2), caretInk);
-            }
-            if (!single && showPageCount) {
-                const float pageLeft = desktop ? headerBounds.pageLeft : labelRight + 5.0f;
-                const float pageRight = desktop ? headerBounds.pageRight : right - 8.0f;
-                text(pageLabel, indexFormat_, rect(pageLeft, codeTop, pageRight, headerBottom), secondaryInk, true);
-            }
-            const float footerTop = vertical ? bottom - 24 : (single ? edge : headerBottom);
-            const float pagerButtonWidth = desktop ? kDesktopPagerButtonWidth : kLegacyPagerButtonWidth;
-            const float pagerLeft = right - pagerButtonWidth * 2.0f;
-            float x = single ? codeRight : left;
+            float x = left;
             for (size_t index = start; index < end; ++index) {
                 const size_t local = index - start;
-                const std::wstring word = utf8ToWide(candidates_[index]);
-                auto* format = local == 0 ? primaryFormat_ : secondaryFormat_;
-                const float width = vertical ? right - left : horizontalCellWidths_[local];
-                const float y = vertical ? headerBottom + local * rowHeight : (single ? edge : headerBottom);
-                const auto cell = rect(vertical ? left : x, y, (vertical ? left : x) + width, std::min(bottom, y + rowHeight));
+                const auto cell = rect(x, top, x + horizontalCellWidths_[local], bottom);
                 const bool active = !pending_ && static_cast<int>(index) == selectedIndex_;
-                if (active) {
-                    if (standalone) {
-                        const auto plate = rect(cell.left + kDesktopSelectionInsetXDp, cell.top + kDesktopSelectionInsetYDp,
-                            cell.right - kDesktopSelectionInsetXDp, cell.bottom - kDesktopSelectionInsetYDp);
-                        if (plate.right > plate.left && plate.bottom > plate.top) {
-                            const float radius = std::min({kDesktopSelectionRadiusDp,
-                                (plate.right - plate.left) * .5f, (plate.bottom - plate.top) * .5f});
-                            brush->SetColor(toD2DColor(color(palette.candidateActiveBg)));
-                            renderTarget_->FillRoundedRectangle(D2D1::RoundedRect(plate, radius, radius), brush);
-                        }
-                    } else if (custom) {
-                        fill(cell, palette.candidateActiveBg);
-                        drawCustomImage(skin::ImageRole::Selection, cell);
-                    } else if (cell.right - cell.left > 4 && cell.bottom - cell.top > 4) {
-                        brush->SetColor(toD2DColor(color(palette.candidateActiveBg)));
-                        renderTarget_->FillRoundedRectangle(D2D1::RoundedRect(
-                            rect(cell.left + 2, cell.top + 2, cell.right - 2, cell.bottom - 2),
-                            kStockCandidateRadiusDp, kStockCandidateRadiusDp), brush);
-                    }
-                } else if (!custom && !pending_ && static_cast<int>(index) == hoveredCandidate_
-                           && cell.right - cell.left > 4 && cell.bottom - cell.top > 4) {
-                    brush->SetColor(toD2DColor(color(darkMode_ ? 0x148FA3FF : 0x143046A8)));
-                    renderTarget_->FillRoundedRectangle(D2D1::RoundedRect(
-                        rect(cell.left + 2, cell.top + 2, cell.right - 2, cell.bottom - 2),
-                        kStockCandidateRadiusDp, kStockCandidateRadiusDp), brush);
+                const bool hover = !pending_ && static_cast<int>(index) == hoveredCandidate_;
+                if (active || hover) {
+                    brush->SetColor(toD2DColor(active ? selection : ColorArgb::lerp(background, ink, .08f)));
+                    renderTarget_->FillRoundedRectangle(D2D1::RoundedRect(cell, kStockCandidateRadiusDp, kStockCandidateRadiusDp), brush);
                 }
-                if (vertical && !isReference) fill(rect(cell.left, cell.bottom - 1, cell.right, cell.bottom), dividerInk);
-                std::wstring number = std::to_wstring(local + 1);
-                if (!desktop && skin_ == SkinPreset::Brutal) number = L"[" + number + L"]";
-                const float indexX = cell.left + candidateIndexInset(vertical, desktop);
-                const float wordX = indexX + candidateIndexWidth(metrics, desktop);
-                const bool hasCode = !desktop && vertical && active && !preedit.empty() && !isReference;
-                const float wordRight = cell.right - kCandidateTrailingPadding - (hasCode ? kAuxiliaryCodeWidth : 0.0f);
-                // Desktop 1-9 shortcuts remain visible in every skin and layout.
-                text(number, indexFormat_, rect(indexX, y, wordX, cell.bottom),
-                    active ? (custom ? palette.candidateActiveText : darkMode_ ? 0xFF2B3670 : 0xFFC9D2FF) : palette.textSecondary);
-                text(word, format, rect(wordX, y, wordRight, cell.bottom),
-                    active ? palette.candidateActiveText : pending_ ? palette.textSecondary : palette.textPrimary);
-                if (hasCode) text(L"[" + preedit + L"]", indexFormat_,
-                    rect(wordRight + 3, y, cell.right - 7, cell.bottom), palette.candidateActiveText, true);
+                const float numberX = cell.left + 12.0f;
+                const float wordX = numberX + kDesktopCandidateIndexWidth;
+                // A neutral backing beneath the word prevents bright
+                // pulses from lowering text contrast without dulling the borders.
+                if (!active && !hover) {
+                    brush->SetColor(toD2DColor(background.withAlpha(.90f)));
+                    renderTarget_->FillRoundedRectangle(D2D1::RoundedRect(
+                        rect(cell.left + 3, cell.top + 4, cell.right - 3, cell.bottom - 4), 5, 5), brush);
+                }
+                text(std::to_wstring(local + 1), indexFormat_, rect(numberX, top, wordX, bottom), active ? selectedInk : muted);
+                text(utf8ToWide(candidates_[index]), local == 0 ? primaryFormat_ : secondaryFormat_,
+                    rect(wordX, top, cell.right - kCandidateTrailingPadding, bottom),
+                    active ? selectedInk : pending_ ? muted : ink);
                 candidateRects_.push_back(hitRect(cell));
                 candidateIndices_.push_back(index);
-                x += width;
-            }
-
-            if (vertical && showPageCount && !desktop) {
-                fill(rect(left, footerTop, right, bottom), palette.windowHeaderBg);
-                text(pageLabel, indexFormat_, rect(left + 9, footerTop, pagerLeft, bottom), secondaryInk);
+                x = cell.right;
             }
             if (pages > 1) {
-                if (desktop) fill(rect(pagerLeft, footerTop, right, bottom), palette.windowBg);
+                const float pagerLeft = right - kDesktopPagerButtonWidth * 2.0f;
+                brush->SetColor(toD2DColor(ColorArgb::lerp(background, border, .5f)));
+                renderTarget_->DrawLine(D2D1::Point2F(pagerLeft - 3, top + 6), D2D1::Point2F(pagerLeft - 3, bottom - 6), brush, 1);
                 for (int direction : {-1, 1}) {
                     const bool enabled = !pending_ && (direction < 0 ? page > 0 : page + 1 < pages);
-                    const float startX = pagerLeft + (direction > 0 ? pagerButtonWidth : 0.0f);
-                    const auto cell = rect(startX, footerTop, startX + pagerButtonWidth, bottom);
-                    if (custom && !desktop) drawCustomImage(skin::ImageRole::KeyFunction, cell);
-                    const float inset = desktop ? 5.0f : 0.0f;
-                    fill(rect(startX, footerTop + inset, startX + 1, bottom - inset), dividerInk);
-                    const float cx = startX + pagerButtonWidth * .5f, cy = (footerTop + bottom) * .5f;
-                    const auto desktopArrow = enabled ? palette.textPrimary :
-                        argb(ColorArgb::lerp(color(palette.windowBg), color(palette.textPrimary), .42f));
-                    const auto arrowInk = desktop ? desktopArrow :
-                        enabled ? (vertical ? argb(chrome.text) : palette.textPrimary) : palette.innerDivider;
-                    brush->SetColor(toD2DColor(color(arrowInk)));
+                    const float startX = pagerLeft + (direction > 0 ? kDesktopPagerButtonWidth : 0.0f);
+                    const auto cell = rect(startX, top, startX + kDesktopPagerButtonWidth, bottom);
+                    const float cx = startX + kDesktopPagerButtonWidth * .5f, cy = (top + bottom) * .5f;
+                    brush->SetColor(toD2DColor(enabled ? ink : ColorArgb::lerp(background, ink, .38f)));
                     renderTarget_->DrawLine(D2D1::Point2F(cx - direction * 2, cy - 4), D2D1::Point2F(cx + direction * 2, cy), brush, 1.5f);
                     renderTarget_->DrawLine(D2D1::Point2F(cx + direction * 2, cy), D2D1::Point2F(cx - direction * 2, cy + 4), brush, 1.5f);
                     if (enabled) (direction < 0 ? prevPageRect_ : nextPageRect_) = hitRect(cell);
                 }
             }
         }
-        if (standalone || (!custom && !toastActive_)) {
-            const auto border = color(palette.windowOuterBorder);
-            const auto frameInk = standalone ? ColorArgb::lerp(deck, border, .55f) : border;
-            const float radius = standalone
-                ? (toastActive_ ? (h - edge) * .5f : kStandaloneDesktopCandidateRadius)
-                : kStockWindowRadiusDp;
-            brush->SetColor(toD2DColor(frameInk));
-            renderTarget_->DrawRoundedRectangle(D2D1::RoundedRect(
-                rect(edge * .5f, edge * .5f, w - edge * .5f, h - edge * .5f),
-                radius, radius), brush, edge);
-        }
+        brush->SetColor(toD2DColor(border));
+        const float radius = toastActive_ ? (h - 1) * .5f : kStockWindowRadiusDp;
+        renderTarget_->DrawRoundedRectangle(D2D1::RoundedRect(rect(.5f, .5f, w - .5f, h - .5f), radius, radius), brush, 1);
         brush->Release();
     }
-
     if (renderTarget_->EndDraw() == D2DERR_RECREATE_TARGET) releaseDeviceResources();
     EndPaint(hwnd_, &ps);
 }

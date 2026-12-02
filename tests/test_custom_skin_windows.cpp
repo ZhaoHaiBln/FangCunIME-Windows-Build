@@ -19,18 +19,11 @@ struct CandidateWindowTestAccess {
     }
     static IDWriteTextFormat* primary(const CandidateWindow& window) { return window.primaryFormat_; }
     static IDWriteTextFormat* index(const CandidateWindow& window) { return window.indexFormat_; }
+    static IDWriteTextFormat* secondary(const CandidateWindow& window) { return window.secondaryFormat_; }
     static const std::wstring& visibleCode(const CandidateWindow& window) { return window.visibleCode_; }
-    static bool codeFits(const CandidateWindow& window) {
-        const auto& metrics = sharpTheme(window.skin_).metrics;
-        const bool standalone = window.customSkin_ && usesStandaloneDesktopCandidateStyle(window.customSkin_->spec.id);
-        const float border = standalone ? 1.0f : static_cast<float>(metrics.outerBorderWidthPx);
-        const float shadow = standalone ? 0.0f : static_cast<float>(metrics.hardShadowOffsetPx);
-        const float width = window.width_ * 96.0f / static_cast<float>(window.dpi_) - shadow;
-        const bool single = window.layout_ == CandidateLayout::SingleRow;
-        const float codeRight = single ? border + window.singleCodeWidth_ : width - border;
-        const auto header = desktopCandidateHeaderBounds(border, codeRight, !single);
-        return window.visibleCodeWidthDp_ <= header.codeRight - header.codeLeft + 0.01f;
-    }
+    static int width(const CandidateWindow& window) { return window.width_; }
+    static int height(const CandidateWindow& window) { return window.height_; }
+    static bool singleRow(const CandidateWindow& window) { return window.layout_ == CandidateLayout::SingleRow; }
     static bool roundedPlate(const CandidateWindow& window) {
         const HRGN region = CreateRectRgn(0, 0, 0, 0);
         if (!region) return false;
@@ -207,7 +200,7 @@ int main(){
             candidate.setCustomSkin(root, std::string(desktop.id), desktopHash, dark);
             CHECK(waitCandidateStyle(candidate, desktopHash), "Desktop skin fixture loads through the native worker");
             for (const auto layout : {CandidateLayout::DoubleRow, CandidateLayout::SingleRow, CandidateLayout::Vertical}) {
-                if (desktop.standalone && layout != desktop.representativeLayout) continue;
+                // All saved legacy layouts migrate to the same approved strip.
                 candidate.setLayout(layout);
                 const auto update = [&](const std::string& code, int selected, bool pending = false) {
                     candidate.update(code, words, selected, pending, fangcun::InputScheme::Pinyin,
@@ -217,17 +210,22 @@ int main(){
                 auto* desktopPrimary = CandidateWindowTestAccess::primary(candidate);
                 auto* desktopIndex = CandidateWindowTestAccess::index(candidate);
                 CHECK(desktopPrimary && desktopPrimary->GetFontSize() == fangcun::desktopFirstCandidateSize(30) &&
-                      desktopIndex && desktopIndex->GetFontSize() == 11.0f,
+                      desktopIndex && desktopIndex->GetFontSize() == 11.0f &&
+                      CandidateWindowTestAccess::secondary(candidate)->GetFontSize() == desktopPrimary->GetFontSize(),
                       "All desktop layouts use the same compact emphasis and number format");
-                CHECK(CandidateWindowTestAccess::visibleCode(candidate) == (desktop.standalone ? L"da" : L"> da"),
-                      "The Windows-only skins show bare code while the previous collection keeps its prefix");
-                CHECK(CandidateWindowTestAccess::roundedPlate(candidate) == desktop.standalone,
-                      "The Windows-only skins round the candidate frame without changing the previous collection");
+                CHECK(CandidateWindowTestAccess::visibleCode(candidate).empty() &&
+                      CandidateWindowTestAccess::singleRow(candidate),
+                      "Preedit stays in the TSF host and all saved layouts use the single row");
+                CHECK(CandidateWindowTestAccess::roundedPlate(candidate),
+                      "Every desktop skin uses the approved rounded native frame");
+                const auto shortWidth = CandidateWindowTestAccess::width(candidate);
+                const auto shortHeight = CandidateWindowTestAccess::height(candidate);
+                update(longCode, 0);
+                CHECK(CandidateWindowTestAccess::visibleCode(candidate).empty() &&
+                      CandidateWindowTestAccess::width(candidate) == shortWidth &&
+                      CandidateWindowTestAccess::height(candidate) == shortHeight,
+                      "Long composing text cannot create a header, empty column, or second row");
                 update(longCode, 5);
-                const auto& visible = CandidateWindowTestAccess::visibleCode(candidate);
-                CHECK(!visible.empty() && visible.front() == L'\u2026' && visible.ends_with(L"wan'shang") &&
-                      CandidateWindowTestAccess::codeFits(candidate),
-                      "Long composition keeps the recent spelling and fits before the page-count slot");
 
                 CandidateWindowTestAccess::paint(candidate);
                 const auto previous = CandidateWindowTestAccess::previous(candidate);
@@ -244,9 +242,10 @@ int main(){
                       "The rendered page exposes only the configured slice and preserves global candidate indices");
                 for (const auto& cell : cells) {
                     RECT overlap{};
-                    CHECK(!IsRectEmpty(&cell) && !IntersectRect(&overlap, &cell, &previous) &&
+                    CHECK(!IsRectEmpty(&cell) && cell.top == previous.top && cell.bottom == previous.bottom &&
+                          !IntersectRect(&overlap, &cell, &previous) &&
                           !IntersectRect(&overlap, &cell, &next),
-                          "Word hit targets cannot overlap the compact pager");
+                          "Every word and pager shares one row with nonoverlapping hit targets");
                 }
                 clickedPages.clear();
                 clickedCandidates.clear();
@@ -287,8 +286,8 @@ int main(){
     candidate.update("da", words, 0, false, fangcun::InputScheme::Pinyin,
                      fangcun::SkinPreset::SystemDefault, false, 30, false);
     CHECK(CandidateWindowTestAccess::primary(candidate) &&
-          CandidateWindowTestAccess::primary(candidate)->GetFontSize() == 30.0f,
-          "Switching to an ordinary package invalidates the compact format cache");
+          CandidateWindowTestAccess::primary(candidate)->GetFontSize() == fangcun::desktopFirstCandidateSize(30),
+          "Other packages retain the same restrained desktop size after switching");
     candidate.destroy();
     cache.stop();std::cout<<"[PASS] Windows WIC, native desktop candidate layout, safe package colors, local font caching and retired builtin isolation checks passed\n";
     return 0;

@@ -348,7 +348,12 @@ public:
             size_t colorIdx = static_cast<size_t>(pulse.id % 4);
             ColorArgb first = palette[colorIdx];
             ColorArgb second = palette[(colorIdx + 2) % 4];
-            float alpha = intensity * (dark ? 0.65f : 0.78f);
+            // Stronger emission keeps each skin's hue while lifting dark pulses.
+            if (dark) {
+                first = ColorArgb::lerp(first, ColorArgb::fromHex(0xFFFFFFFF), .16f);
+                second = ColorArgb::lerp(second, ColorArgb::fromHex(0xFFFFFFFF), .16f);
+            }
+            float alpha = intensity * (dark ? 0.96f : 0.94f);
 
             out.push_back(GlowRenderCircle{
                 cx, cy, radius,

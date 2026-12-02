@@ -21,9 +21,9 @@ enum class CandidateLayout { DoubleRow, SingleRow, Vertical };
  * Caret-following, non-activating floating candidate window.
  * Rendered with Direct2D + DirectWrite:
  * - Redesigned stock appearance or the selected validated .fcskin
- * - Probe-measured stable header height (no layout jumping)
- * - Contrast-safe selection; native round cards do not alter file-skin geometry
- * - Non-activating mode badge + skin-matched TypingGlow behind header
+ * - One measured candidate row; composition remains in the host text field
+ * - Original pack colors with a consistent, contrast-safe desktop geometry
+ * - Non-activating mode badge + skin-matched TypingGlow beneath glyphs
  */
 class CandidateWindow {
 public:
@@ -32,11 +32,13 @@ public:
     using SelectCallback = std::function<void(size_t index)>;
     using SettingsCallback = std::function<void()>;
     using PageCallback = std::function<void(int delta)>;
+    using PageSizeCallback = std::function<void(size_t effectiveSize)>;
 
     explicit CandidateWindow(
         SelectCallback onSelect,
         SettingsCallback onOpenSettings = nullptr,
-        PageCallback onPageChange = nullptr);
+        PageCallback onPageChange = nullptr,
+        PageSizeCallback onPageSize = nullptr);
     ~CandidateWindow();
 
     CandidateWindow(const CandidateWindow&) = delete;
@@ -62,8 +64,10 @@ public:
     void show();
     void hide();
     bool isVisible() const;
-    void setPageSize(size_t size) { pageSize_ = (size >= 5 && size <= 9) ? size : kPageSize; }
-    void setLayout(CandidateLayout layout) { layout_ = layout; }
+    void setPageSize(size_t size) { preferredPageSize_ = (size >= 5 && size <= 9) ? size : kPageSize; }
+    // Legacy layout values remain readable in settings; the approved desktop UI
+    // always renders one compact candidate strip. Preedit belongs to the TSF host.
+    void setLayout(CandidateLayout) { layout_ = CandidateLayout::SingleRow; }
     void setWheelPaging(bool enabled) { wheelPaging_ = enabled; }
     void showModeToast(bool englishMode, SkinPreset skin, bool darkMode);
 
@@ -91,7 +95,6 @@ private:
     void releaseFactories();
     bool ensureDeviceResources();
     void releaseDeviceResources();
-    void drawTianzigeLogoD2D(float x, float y, float size);
     void consumeCustomSkin();
     const LoadedBuiltinStyle* activeBuiltinStyle() const;
     void rebuildCustomBitmaps();
@@ -112,6 +115,7 @@ private:
     SelectCallback onSelect_;
     SettingsCallback onOpenSettings_;
     PageCallback onPageChange_;
+    PageSizeCallback onPageSize_;
 
     std::string composing_;
     std::string lastGlowComposing_;
@@ -134,10 +138,11 @@ private:
     int firstCandidateSize_ = 20;
     bool typingGlow_ = true;
     size_t pageSize_ = kPageSize;
+    size_t preferredPageSize_ = kPageSize;
     bool wheelPaging_ = true;
-    CandidateLayout layout_ = CandidateLayout::DoubleRow;
+    CandidateLayout layout_ = CandidateLayout::SingleRow;
     SkinPreset lastBudgetSkin_ = SkinPreset::SystemDefault;
-    float singleCodeWidth_ = 110.0f;
+    float singleCodeWidth_ = 0.0f;
     bool toastActive_ = false;
     bool toastEnglish_ = false;
 

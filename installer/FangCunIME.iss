@@ -1,5 +1,5 @@
 #define MyAppName "方寸输入法"
-#define MyAppVersion "0.6.13"
+#define MyAppVersion "0.6.14"
 #define MyAppPublisher "FangCunIME"
 #define MyAppURL "https://github.com/ZhaoHaiBln/FangCunIME-Windows-Build"
 #ifndef MySourceDir
@@ -41,9 +41,11 @@ Source: "{#MySourceDir}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignore
 Source: "{#MySourceDir}\rime-ice-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourcePath}\..\licenses\skin-pack\*"; DestDir: "{app}\licenses\skin-pack"; Flags: ignoreversion
 Source: "{#SourcePath}\..\licenses\rusqlite-LICENSE"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "{#SourcePath}\skins\*"; DestDir: "{app}\Skins"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\方寸输入法设置"; Filename: "{app}\FangCunSettings.exe"; WorkingDir: "{app}"
+Name: "{group}\方寸皮肤文件"; Filename: "{app}\Skins"
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "FangCunIMECompanion"; ValueData: """{app}\FangCunSettings.exe"" --tray"; Flags: uninsdeletevalue

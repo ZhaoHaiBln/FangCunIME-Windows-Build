@@ -289,7 +289,10 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* ptim, TfClientId tid, DWORD d
     candidateWindow_ = std::make_unique<CandidateWindow>(
         [this](size_t index) { onCandidateClicked(index); },
         [this]() { openSettingsWindow(); },
-        [this](int delta) { onPageChange(delta); });
+        [this](int delta) { onPageChange(delta); },
+        [this](size_t livePageSize) {
+            if (keyHandler_) keyHandler_->setPageSize(livePageSize);
+        });
     candidateWindow_->setPageSize(static_cast<size_t>(settings_.pageSize));
     candidateWindow_->setWheelPaging(settings_.wheelPaging);
     candidateWindow_->setLayout(parseCandidateLayout(settings_.candidateLayout));

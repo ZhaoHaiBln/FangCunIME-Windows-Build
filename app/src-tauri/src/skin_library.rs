@@ -156,6 +156,12 @@ pub struct PackView {
     pub base_skin: String,
     pub preview_url: String,
     pub unavailable: bool,
+    pub themes: BTreeMap<String, PackPaletteView>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct PackPaletteView {
+    pub colors: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -231,6 +237,10 @@ impl SkinLibrary {
                         base_skin: pack.manifest.base_skin.clone(),
                         preview_url: resource_url(&entry.hash, &pack.manifest.preview),
                         unavailable: false,
+                        themes: [
+                            ("light".into(), PackPaletteView { colors: pack.manifest.themes.light.colors.clone() }),
+                            ("dark".into(), PackPaletteView { colors: pack.manifest.themes.dark.colors.clone() }),
+                        ].into_iter().collect(),
                     });
                     if settings.custom_skin_id == entry.id
                         && settings.custom_skin_hash == entry.hash
@@ -270,6 +280,7 @@ impl SkinLibrary {
                         base_skin: "mechanical".into(),
                         preview_url: String::new(),
                         unavailable: true,
+                        themes: BTreeMap::new(),
                     });
                 }
             }
@@ -908,6 +919,56 @@ mod tests {
         zip.start_file("preview.png", options).unwrap();
         zip.write_all(&image).unwrap();
         zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn approved_original_packs_import_select_reload_delete_preserve_preferences() {
+        let f = Fixture::new();
+        let preserved = "scheme=flypy\ntheme_mode=dark\npage_size=9\ntyping_glow=0\nfuture=保留\n";
+        fs::write(f.settings(), preserved).unwrap();
+        let library = f.library();
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../installer/skins");
+        let names = ["fangcun.grass-mechanical", "fangcun.geek-mechanical", "fangcun.frosted-glass"];
+        let mut snapshot = library.snapshot().unwrap();
+        for name in names {
+            let bytes = fs::read(assets.join(format!("{name}.fcskin"))).unwrap();
+            // This exercises the production ZIP/PNG limits and full image decoding
+            // against the exact packages distributed with the installer.
+            let validated = skin_pack::validate_archive(&bytes).unwrap();
+            snapshot = library.import_bytes(&bytes, &snapshot.revision, |_| {}).unwrap();
+            assert_eq!(snapshot.active_id, "system:default", "Imports are passive");
+            let view = snapshot.packs.iter().find(|pack| pack.id == name).unwrap();
+            assert_eq!(view.hash, validated.hash);
+            assert_eq!(view.themes["light"].colors, validated.manifest.themes.light.colors);
+            assert_eq!(view.themes["dark"].colors, validated.manifest.themes.dark.colors);
+            let json = serde_json::to_value(view).unwrap();
+            assert_eq!(json["themes"]["light"]["colors"]["candidateText"], validated.manifest.themes.light.colors["candidateText"]);
+            for (path, contents) in &validated.files {
+                if path.ends_with(".png") {
+                    assert_eq!(library.image(&format!("/{}/{path}", view.hash)).unwrap(), *contents);
+                }
+            }
+        }
+        assert_eq!(snapshot.packs.len(), 3);
+        for name in names {
+            snapshot = library.select(&format!("local:{name}"), &snapshot.revision, |_| {}).unwrap();
+            let reopened = f.library().snapshot().unwrap();
+            assert_eq!(reopened.active_id, format!("local:{name}"));
+            let active = reopened.active.unwrap();
+            let view = reopened.packs.iter().find(|pack| pack.id == name).unwrap();
+            assert_eq!(active.manifest.themes.dark.colors, view.themes["dark"].colors);
+        }
+        for name in names {
+            snapshot = library.delete(&format!("local:{name}"), &snapshot.revision, |_| {}).unwrap();
+            assert!(snapshot.packs.iter().all(|pack| pack.id != name));
+            let after = fs::read_to_string(f.settings()).unwrap();
+            for line in preserved.lines() {
+                assert!(after.lines().any(|saved| saved == line), "Preserved {line}");
+            }
+        }
+        let reopened = f.library().snapshot().unwrap();
+        assert!(reopened.packs.is_empty());
+        assert_eq!(reopened.active_id, "system:default");
     }
 
     #[test]

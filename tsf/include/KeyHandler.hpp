@@ -79,7 +79,8 @@ public:
     void setCapsLockBypass(bool enabled) { capsLockBypass_ = enabled; }
     bool capsLockBypass() const { return capsLockBypass_; }
 
-    void setPageSize(size_t size) { pageSize_ = (size >= 5 && size <= 9) ? size : kPageSize; }
+    // Runtime page capacity may be smaller than the persisted 5-9 preference.
+    void setPageSize(size_t size) { pageSize_ = (size >= 1 && size <= 9) ? size : kPageSize; }
     size_t pageSize() const { return pageSize_; }
 
     void setPersonalizedLearning(bool enabled) { personalizedLearning_ = enabled; }

@@ -76,7 +76,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   keyLetterSize: 18,
   keyLetterBold: false,
   clipboardEnabled: true,
-  candidateLayout: "double",
+  candidateLayout: "single",
   fullWidth: false,
   traditional: false,
 };
@@ -107,7 +107,8 @@ function applySkinTheme(): void {
   document.querySelectorAll<HTMLElement>(".cand-window").forEach((preview) => {
     const tone = preview.id === "cand-window-preview" ? (previewDarkCand ?? dark) : preview.dataset.tone === "dark";
     preview.dataset.imeTheme = skin;
-    preview.dataset.candidateLayout = state.candidateLayout;
+    // The desktop candidate surface is one strip; preedit belongs to the host editor.
+    preview.dataset.candidateLayout = "single";
     preview.dataset.imeMode = tone ? "dark" : "light";
     preview.style.setProperty("--preview-first-candidate-size", `${state.firstCandidateSize}px`);
     preview.classList.toggle("is-dark", tone);
@@ -572,12 +573,12 @@ function render(): void {
   (document.getElementById("sw-wheel") as HTMLInputElement).checked = state.wheelPaging;
   (document.getElementById("sw-glow") as HTMLInputElement).checked = state.typingGlow;
 
-  (document.getElementById("sel-candidate-layout") as HTMLSelectElement).value = state.candidateLayout;
+  (document.getElementById("sel-candidate-layout") as HTMLSelectElement).value = "single";
   const pageSelect = document.getElementById("sel-page-size") as HTMLSelectElement;
   pageSelect.value = String(state.pageSize || 7);
 
   // Metrics
-  document.getElementById("first-val")!.textContent = `${state.firstCandidateSize} px`;
+  document.getElementById("first-val")!.textContent = `${16 + (Math.min(30, Math.max(16, state.firstCandidateSize)) - 16) / 2} px`;
 
   // Floating status bar
   const fbPunct = document.getElementById("fb-punct");
@@ -585,6 +586,8 @@ function render(): void {
 
   const genSummary = document.getElementById("gen-scheme-summary");
   if (genSummary) genSummary.textContent = SCHEME_LABELS[state.scheme] ?? "小鹤双拼";
+  const trialScheme = document.getElementById("trial-scheme");
+  if (trialScheme) trialScheme.textContent = SCHEME_LABELS[state.scheme] ?? "小鹤双拼";
   window.dispatchEvent(new CustomEvent("fangcun:theme-applied", { detail: {
     skin: state.skin, dark: effectiveDark(), themeMode: state.themeMode,
     customSkinId: state.customSkinId, customSkinHash: state.customSkinHash,
@@ -617,6 +620,8 @@ function triggerGlow(x: number, y: number): void {
   if (layer.childElementCount >= 6) layer.firstElementChild?.remove();
   layer.appendChild(pulse);
   pulse.addEventListener("animationend", () => pulse.remove());
+  // Also retire pulses if reduced motion is enabled while an animation is active.
+  window.setTimeout(() => pulse.remove(), 1100);
 }
 
 function openAltVPopup(show: boolean): void {
@@ -672,9 +677,22 @@ settingsSearch.addEventListener("input", (e) => {
 
 // Preview Stage Interactions
 document.getElementById("preview-card")!.addEventListener("click", (e) => {
+  if ((e.target as HTMLElement).closest("textarea,.trial-clear")) return;
   const rect = document.getElementById("cand-window-preview")!.getBoundingClientRect();
   const inside = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
   triggerGlow(inside ? e.clientX - rect.left : rect.width / 2, inside ? e.clientY - rect.top : rect.height / 2);
+});
+
+// This is a normal host editor: installed TSF handles composition, candidate
+// selection and commits. It deliberately has no JavaScript substitute IME.
+const trialInput = document.getElementById("trial-input") as HTMLTextAreaElement;
+trialInput.addEventListener("input", () => {
+  const rect = document.getElementById("cand-window-preview")!.getBoundingClientRect();
+  triggerGlow(rect.width * .5, rect.height * .5);
+});
+document.getElementById("trial-clear")?.addEventListener("click", () => {
+  trialInput.value = "";
+  trialInput.focus();
 });
 
 document.getElementById("btn-preview-light")!.addEventListener("click", () => {

@@ -377,6 +377,26 @@ int runKeyHandlerTests() {
         KH_ASSERT(circles.size() == 12, "Each pulse must emit primary + trailing glow circle");
         glow.advanceFrame(1'000'000'000LL + fangcun::TypingGlowEngine::kDurationNanos);
         KH_ASSERT(glow.activeCount() == 0, "Pulses must expire after 1100ms");
+        KH_ASSERT(glow.buildRenderCircles(360, 46, 1, false, skinMetrics(SkinPreset::Brutal).glowColors).empty(),
+                  "Idle candidate strips have no ambient/static rainbow");
+        glow.trigger();
+        glow.advanceFrame(3'000'000'000LL);
+        glow.advanceFrame(3'080'000'000LL);
+        const auto lightPulse = glow.buildRenderCircles(360, 46, 1, false, skinMetrics(SkinPreset::Brutal).glowColors);
+        const auto darkPulse = glow.buildRenderCircles(360, 46, 1, true, skinMetrics(SkinPreset::Brutal).glowColors);
+        KH_ASSERT(!lightPulse.empty() && !darkPulse.empty() && lightPulse.front().innerColor.a >= 200 &&
+                  darkPulse.front().innerColor.a >= 200,
+                  "Typing produces a clearly visible bright pulse in both modes");
+        glow.setMotionAllowed(false);
+        glow.trigger();
+        KH_ASSERT(glow.activeCount() == 0 && glow.buildRenderCircles(360, 46, 1, true,
+                  skinMetrics(SkinPreset::Brutal).glowColors).empty(),
+                  "Reduced motion immediately removes pulses and prevents new animation");
+        glow.setMotionAllowed(true);
+        glow.setEnabled(false);
+        glow.trigger();
+        KH_ASSERT(glow.activeCount() == 0, "Disabling typing glow leaves the strip still");
+
     }
 
     // 9. Candidate pagination (> 9 candidates): =/-/PageDown/PageUp, arrow wrap, and page-relative digit selection
@@ -481,6 +501,37 @@ int runKeyHandlerTests() {
             KH_ASSERT(digitCommit.commitText && digitCommit.textToCommit == mouseCommit.textToCommit,
                       "Page-local digits and mouse targets must choose the same candidate");
         }
+    }
+
+    // Narrow desktops must shorten the page in the engine and renderer together.
+    {
+        for (const float available : {240.0f, 320.0f, 480.0f, 760.0f}) {
+            for (const float size : {18.0f, 23.0f}) {
+                const auto capacity = compactCandidatePageSize(9, available, size);
+                KH_ASSERT(capacity >= 1 && capacity <= 9, "Compact capacity stays inside digit shortcuts");
+                const float content = available - 12.0f - 2 * kDesktopPagerButtonWidth - 6.0f;
+                std::vector<float> widths(capacity, 280.0f);
+                fitCompactCandidateWidths(widths, content, 40.0f + size + 2.0f);
+                KH_ASSERT(std::accumulate(widths.begin(), widths.end(), 0.0f) <= content + .01f,
+                          "Narrow single rows never overflow the pager budget");
+                for (const auto width : widths) {
+                    KH_ASSERT(width >= 40.0f + size + 1.99f,
+                              "Every compact cell keeps its number and at least one readable glyph");
+                }
+                DeferredInputFixture fixture;
+                fixture.handler.setPageSize(capacity);
+                std::vector<std::string> words;
+                for (std::size_t i = 0; i < capacity * 2 + 1; ++i) words.push_back("词" + std::to_string(i));
+                fixture.type('w'); fixture.reply(0, words);
+                KH_ASSERT(fixture.handler.movePage(1).selectedIndex == static_cast<int>(capacity),
+                          "Narrow-page navigation and visible candidates share a boundary");
+                const auto chosen = fixture.handler.onKeyDown({'1', '1'});
+                KH_ASSERT(chosen.commitText && chosen.textToCommit == words[capacity],
+                          "Digit one on a narrow second page commits exactly the first visible word");
+            }
+        }
+        KH_ASSERT(compactCandidatePageSize(9, 760, 18) == 9,
+                  "A normal desktop preserves the user's nine-candidate preference");
     }
 
     // 7. English mode toggle and CapsLock uppercase passthrough

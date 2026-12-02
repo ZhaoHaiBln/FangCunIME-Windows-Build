@@ -30,6 +30,37 @@ inline constexpr float kDesktopCandidateIndexWidth = 16.0f;
 inline constexpr float kDesktopPagerButtonWidth = 22.0f;
 inline constexpr float kStandaloneDesktopCandidateRadius = 7.0f;
 
+// The persisted preference is an upper bound. A narrow/high-DPI monitor
+// reduces the live page in BOTH the window and KeyHandler, never just the paint.
+inline std::size_t compactCandidatePageSize(std::size_t preferred, float availableWidth, float textSize) {
+    preferred = std::clamp<std::size_t>(preferred, 1, 9);
+    const float cellMinimum = 40.0f + std::max(16.0f, textSize) + 2.0f;
+    const float contentWidth = std::max(0.0f, availableWidth - 12.0f - 2.0f * kDesktopPagerButtonWidth - 6.0f);
+    return std::min(preferred, std::max<std::size_t>(1, static_cast<std::size_t>(contentWidth / cellMinimum)));
+}
+
+inline void fitCompactCandidateWidths(std::vector<float>& widths, float available, float cellMinimum) {
+    if (widths.empty()) return;
+    available = std::max(0.0f, available);
+    cellMinimum = std::min(cellMinimum, available / static_cast<float>(widths.size()));
+    for (auto& width : widths) width = std::max(width, cellMinimum);
+    if (std::accumulate(widths.begin(), widths.end(), 0.0f) <= available) return;
+    // Equal font sizes deserve equal shrinking priority: preserve short words,
+    // then split spare space between longer phrases without sacrificing numbers.
+    float spare = available - cellMinimum * static_cast<float>(widths.size());
+    std::vector<float> extra;
+    extra.reserve(widths.size());
+    for (const auto width : widths) extra.push_back(width - cellMinimum);
+    std::sort(extra.begin(), extra.end());
+    float cap = 0.0f;
+    for (std::size_t i = 0; i < extra.size(); ++i) {
+        cap = std::max(0.0f, spare) / static_cast<float>(extra.size() - i);
+        if (extra[i] >= cap) break;
+        spare -= extra[i];
+    }
+    for (auto& width : widths) width = cellMinimum + std::min(width - cellMinimum, cap);
+}
+
 struct DesktopCandidateHeaderBounds {
     float codeLeft;
     float codeRight;

@@ -8,7 +8,7 @@ type ColorName = "background" | "surface" | "border" | "function" | "text" | "mu
 interface SkinImage { file: string; scale: "stretch" | "contain" | "tile" | "nineSlice"; insets: [number, number, number, number]; }
 interface SkinTheme { colors: Record<ColorName, string>; glow: [string, string, string, string]; images: Partial<Record<Role, SkinImage>>; }
 interface Manifest { format: "fangcun.skin"; schemaVersion: 1; id: string; name: string; version: number; author?: string; license?: string; baseSkin: "mechanical" | "typewriter" | "mahjong" | "brutal"; assetScale: number; fontFamily: "sans" | "serif" | "mono"; pressOffsetDp: number; preview: string; themes: Record<Tone, SkinTheme>; }
-interface PackInfo { id: string; hash: string; name: string; version: number; author: string; baseSkin: Manifest["baseSkin"]; previewUrl: string; unavailable?: boolean; }
+interface PackInfo { id: string; hash: string; name: string; version: number; author: string; baseSkin: Manifest["baseSkin"]; previewUrl: string; themes?: Record<Tone, { colors: Record<ColorName, string> }>; unavailable?: boolean; }
 interface ActivePack { id?: string; hash: string; manifest: Manifest; imageUrls: Record<Tone, Partial<Record<Role, string>>>; }
 interface Library { revision: string; importEnabled: boolean; packs: PackInfo[]; activeId: string; active: ActivePack | null; warning?: string | null; }
 interface AppliedTheme { skin: string; dark: boolean; themeMode: string; customSkinId?: string; customSkinHash?: string; }
@@ -21,10 +21,10 @@ const windowsCandidateSkins = new Set(["fangcun.win-silver-mist", "fangcun.win-i
 const roles: Role[] = ["deck", "toolbar", "code", "candidates", "selection", "keyNormal", "keyFunction", "keyAction"];
 const colorNames: ColorName[] = ["background", "surface", "border", "function", "text", "muted", "accent", "onAccent", "pressed", "toolbar", "candidateBackground", "candidateText", "selection", "onSelection", "keyText", "keyHint", "functionText", "codeText"];
 const variables: Record<ColorName, string[]> = {
-  background: ["--ime-board-bg", "--fc-background"], surface: ["--ime-key-bg", "--ime-win-bg", "--fc-surface"],
-  border: ["--ime-border", "--ime-win-outer-border"], function: ["--ime-fn-key-bg"], text: ["--ime-text"],
-  muted: ["--ime-subtext"], accent: ["--ime-accent"], onAccent: ["--ime-accent-text"], pressed: ["--ime-key-pressed-bg"],
-  toolbar: ["--ime-toolbar-bg", "--ime-win-header-bg"], candidateBackground: ["--fc-candidate-background"],
+  background: ["--ime-board-bg", "--fc-background", "--bg-main"], surface: ["--ime-key-bg", "--ime-win-bg", "--fc-surface", "--surface", "--surface-elevated"],
+  border: ["--ime-border", "--ime-win-outer-border", "--border", "--border-strong"], function: ["--ime-fn-key-bg", "--surface-subtle"], text: ["--ime-text", "--text", "--focus-ink"],
+  muted: ["--ime-subtext", "--text-secondary", "--text-muted"], accent: ["--ime-accent", "--accent", "--accent-hover"], onAccent: ["--ime-accent-text", "--on-accent"], pressed: ["--ime-key-pressed-bg", "--accent-soft"],
+  toolbar: ["--ime-toolbar-bg", "--ime-win-header-bg", "--bg-sidebar"], candidateBackground: ["--fc-candidate-background"],
   candidateText: ["--candidate-ink", "--fc-candidate-text"], selection: ["--ime-cand-active-bg"], onSelection: ["--ime-cand-active-text"],
   keyText: ["--fc-key-text"], keyHint: ["--fc-key-hint"], functionText: ["--fc-function-text"], codeText: ["--fc-code-text"],
 };
@@ -106,7 +106,9 @@ function applyColors(target: HTMLElement, active: ActivePack, tone: Tone): void 
   for (const name of colorNames) for (const variable of variables[name]) target.style.setProperty(variable, colors[name]);
   target.style.setProperty("--ime-deck", colors.background); target.style.setProperty("--ime-paper", colors.candidateBackground);
   target.style.setProperty("--ime-screen", colors.candidateBackground); target.style.setProperty("--ime-crt-code", colors.codeText);
-  target.style.setProperty("--glow-a", value.glow[0] + "75"); target.style.setProperty("--glow-b", value.glow[1] + "65");
+  // The original hue is retained. A stronger transient layer improves visibility
+  // without changing idle skin colors or applying transparency to text.
+  target.style.setProperty("--glow-a", value.glow[0] + "ED"); target.style.setProperty("--glow-b", value.glow[1] + "DB");
   target.style.setProperty("--fc-font", active.manifest.fontFamily === "mono" ? '"Cascadia Mono",Consolas,monospace' : active.manifest.fontFamily === "serif" ? '"SimSun","Songti SC",Georgia,serif' : '"Microsoft YaHei UI","Segoe UI",system-ui,sans-serif');
   target.style.setProperty("--fc-press-offset", active.manifest.pressOffsetDp + "px");
 }
@@ -188,19 +190,18 @@ function applyActive(): void {
   }
   const tone: Tone = theme.dark ? "dark" : "light";
   applyColors(document.documentElement, active, tone);
-  decorate(".win-shell,.altv-popup", active, tone, "deck");
-  decorate(".sidebar,.floating-statusbar,.workspace-footer", active, tone, "toolbar");
-  decorate(".stepper-btn,.scheme-card,.shortcut-row", active, tone, "keyNormal");
-  decorate(".mini-pill,.mode-pill,.btn-restore,.clip-icon-btn,.fb-tool-btn,.fb-lang-badge,.sb-btn,.ai-secondary,.ai-modes button", active, tone, "keyFunction");
-  decorate(".btn-finish,.ai-primary,.skin-action-primary", active, tone, "keyAction");
-  decorate(".nav-item.is-active,.clip-view-tabs button[aria-selected=true]", active, tone, "selection");
+  // Windows uses desktop surfaces, not stretched Android keycap PNGs. Retain
+  // legacy third-party package artwork outside the three agreed desktop skins.
+  if (!desktop) {
+    decorate(".win-shell,.altv-popup", active, tone, "deck");
+    decorate(".sidebar,.floating-statusbar,.workspace-footer", active, tone, "toolbar");
+  }
   previews.forEach(preview => {
     const previewTone: Tone = preview.dataset.imeMode === "dark" ? "dark" : "light";
     applyColors(preview, active, previewTone); decorated.add(preview);
     if (desktop) preview.style.setProperty("--fc-candidate-caret", candidateCaretColor(active.manifest.themes[previewTone].colors));
-    imageRole(preview, active, previewTone, "candidates");
-    preview.querySelectorAll<HTMLElement>(".cand-top-row").forEach(target => imageRole(target, active, previewTone, "code"));
-    if (!windows) {
+    if (!desktop) imageRole(preview, active, previewTone, "candidates");
+    if (!desktop) {
       preview.querySelectorAll<HTMLElement>(".cand-pill.is-selected").forEach(target => imageRole(target, active, previewTone, "selection"));
     }
   });
@@ -241,6 +242,13 @@ function selection(): void {
     const selected = library!.activeId === "local:" + button.dataset.localId;
     button.classList.toggle("is-selected", selected); button.setAttribute("aria-pressed", String(selected));
     const marker = button.querySelector<HTMLElement>(".skin-local-use"); if (marker) marker.textContent = button.dataset.unavailable === "true" ? "素材不可用，可删除后重新导入" : selected ? "正在使用" : "使用皮肤";
+    const sample = button.querySelector<HTMLElement>(".skin-candidate-sample");
+    const colors = library!.packs.find(pack => pack.id === button.dataset.localId)?.themes?.[theme.dark ? "dark" : "light"]?.colors;
+    if (sample && colors) {
+      sample.style.background = colors.candidateBackground; sample.style.color = colors.candidateText; sample.style.borderColor = colors.border;
+      const first = sample.firstElementChild as HTMLElement | null;
+      if (first) { first.style.background = colors.selection; first.style.color = colors.onSelection; }
+    }
   });
 }
 function renderLibrary(): void {
@@ -252,8 +260,21 @@ function renderLibrary(): void {
         const card = document.createElement("article"); card.className = "skin-local-card";
         const use = document.createElement("button"); use.type = "button"; use.className = "skin-local-select"; use.dataset.localId = pack.id;
         if (pack.unavailable) use.dataset.unavailable = "true";
-        const url = allowedUrl(pack.previewUrl, pack.hash);
-        if (url) { const image = document.createElement("img"); image.src = url; image.alt = ""; image.loading = "lazy"; image.className = "skin-local-preview"; use.append(image); }
+        const palette = pack.themes?.[theme.dark ? "dark" : "light"]?.colors;
+        if (palette && ["candidateBackground", "candidateText", "selection", "onSelection", "border"].every(key => /^#[0-9a-f]{6}$/i.test(palette[key as ColorName] ?? ""))) {
+          const sample = document.createElement("div"); sample.className = "skin-candidate-sample"; sample.setAttribute("aria-hidden", "true");
+          sample.style.background = palette.candidateBackground; sample.style.color = palette.candidateText; sample.style.borderColor = palette.border;
+          for (const [index, word] of ["方寸", "输入", "你好"].entries()) {
+            const item = document.createElement("span"); const number = document.createElement("small"); number.textContent = String(index + 1);
+            item.append(number, document.createTextNode(word));
+            if (index === 0) { item.style.background = palette.selection; item.style.color = palette.onSelection; }
+            sample.append(item);
+          }
+          use.append(sample);
+        } else {
+          const url = allowedUrl(pack.previewUrl, pack.hash);
+          if (url) { const image = document.createElement("img"); image.src = url; image.alt = ""; image.loading = "lazy"; image.className = "skin-local-preview"; use.append(image); }
+        }
         const name = document.createElement("strong"); name.textContent = pack.name;
         const meta = document.createElement("span"); meta.className = "skin-library-note"; meta.textContent = `版本 ${pack.version}` + (pack.author ? " · " + pack.author : "");
         const action = document.createElement("span"); action.className = "skin-local-use"; action.textContent = "使用皮肤";
