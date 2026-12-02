@@ -67,11 +67,17 @@ int runKeyHandlerTests() {
 
     {
         for (const auto id : {"fangcun.grass-mechanical", "fangcun.geek-mechanical", "fangcun.frosted-glass"}) {
-            KH_ASSERT(usesDesktopCandidateStyle(id),
-                      "Each supported package must use the compact desktop candidate style");
+            KH_ASSERT(usesDesktopCandidateStyle(id) && !usesStandaloneDesktopCandidateStyle(id),
+                      "The previous collection must keep its compact layout and original frame");
         }
-        for (const auto id : {"", "fangcun.test", "fangcun.grass-mechanical-copy", "fangcun.silver-low-profile"}) {
-            KH_ASSERT(!usesDesktopCandidateStyle(id), "Unrelated packages must retain their candidate style");
+        for (const auto id : {"fangcun.win-silver-mist", "fangcun.win-ink-paper", "fangcun.win-graphite"}) {
+            KH_ASSERT(usesDesktopCandidateStyle(id) && usesStandaloneDesktopCandidateStyle(id),
+                      "Each Windows-only package must use the compact layout and its dedicated frame");
+        }
+        for (const auto id : {"", "fangcun.test", "fangcun.grass-mechanical-copy", "fangcun.win-graphite-copy",
+                              "fangcun.silver-low-profile"}) {
+            KH_ASSERT(!usesDesktopCandidateStyle(id) && !usesStandaloneDesktopCandidateStyle(id),
+                      "Unrelated packages must retain their candidate style");
         }
         KH_ASSERT(desktopFirstCandidateSize(15) == 16.0f && desktopFirstCandidateSize(16) == 16.0f &&
                       desktopFirstCandidateSize(20) == 18.0f && desktopFirstCandidateSize(21) == 18.5f &&
@@ -79,6 +85,8 @@ int runKeyHandlerTests() {
                   "Compact emphasis must keep the saved size meaningful while reducing the largest jump");
         KH_ASSERT(kDesktopCandidateIndexWidth == 16.0f && kDesktopPagerButtonWidth == 22.0f,
                   "The same index slot and page-button width must serve all desktop skins");
+        KH_ASSERT(kStandaloneDesktopCandidateRadius == 7.0f,
+                  "Only the Windows-only profiles share the dedicated rounded frame");
 
         const auto paged = desktopCandidateHeaderBounds(8.0f, 188.0f, true);
         KH_ASSERT(paged.codeLeft == 18.0f && paged.codeRight == 132.0f &&

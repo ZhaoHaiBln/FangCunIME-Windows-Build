@@ -3,7 +3,9 @@ name: FangCun IME Windows Direct Build
 "on":
   push:
     branches: [ codex/windows-desktop-skin-0.6.13 ]
-    paths: [ .github/workflows/build-direct.yml ]
+    paths:
+      - .github/workflows/build-direct.yml
+      - tsf/src/CandidateWindow.cpp
   workflow_dispatch:
 
 permissions:

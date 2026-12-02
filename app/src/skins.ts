@@ -17,6 +17,7 @@ const native = isTauri();
 const mode = new URLSearchParams(location.search).get("mode") ?? "main";
 const main = mode === "main";
 const desktopCandidateSkins = new Set(["fangcun.frosted-glass", "fangcun.grass-mechanical", "fangcun.geek-mechanical"]);
+const windowsCandidateSkins = new Set(["fangcun.win-silver-mist", "fangcun.win-ink-paper", "fangcun.win-graphite"]);
 const roles: Role[] = ["deck", "toolbar", "code", "candidates", "selection", "keyNormal", "keyFunction", "keyAction"];
 const colorNames: ColorName[] = ["background", "surface", "border", "function", "text", "muted", "accent", "onAccent", "pressed", "toolbar", "candidateBackground", "candidateText", "selection", "onSelection", "keyText", "keyHint", "functionText", "codeText"];
 const variables: Record<ColorName, string[]> = {
@@ -168,10 +169,12 @@ function applyActive(): void {
     && library?.activeId === "local:" + active.manifest.id
     && (theme.customSkinId === undefined || (theme.customSkinId === active.manifest.id
       && (!theme.customSkinHash || theme.customSkinHash === active.hash)));
-  const desktop = !!(active && matchesSelection && desktopCandidateSkins.has(active.manifest.id));
+  const windows = !!(active && matchesSelection && windowsCandidateSkins.has(active.manifest.id));
+  const desktop = windows || !!(active && matchesSelection && desktopCandidateSkins.has(active.manifest.id));
   const previews = document.querySelectorAll<HTMLElement>(".cand-window");
   previews.forEach(preview => {
     preview.toggleAttribute("data-desktop-candidates", desktop);
+    preview.toggleAttribute("data-windows-candidates", windows);
     const bracketed = !desktop && preview.dataset.imeTheme === "brutal";
     preview.querySelectorAll<HTMLElement>(".cand-num").forEach((node, index) => {
       node.textContent = bracketed ? `[${index + 1}]` : String(index + 1);
@@ -197,7 +200,9 @@ function applyActive(): void {
     if (desktop) preview.style.setProperty("--fc-candidate-caret", candidateCaretColor(active.manifest.themes[previewTone].colors));
     imageRole(preview, active, previewTone, "candidates");
     preview.querySelectorAll<HTMLElement>(".cand-top-row").forEach(target => imageRole(target, active, previewTone, "code"));
-    preview.querySelectorAll<HTMLElement>(".cand-pill.is-selected").forEach(target => imageRole(target, active, previewTone, "selection"));
+    if (!windows) {
+      preview.querySelectorAll<HTMLElement>(".cand-pill.is-selected").forEach(target => imageRole(target, active, previewTone, "selection"));
+    }
   });
   const light = el("showcase-light-label"), dark = el("showcase-dark-label");
   if (light) light.textContent = active.manifest.name + " · 浅色候选窗";

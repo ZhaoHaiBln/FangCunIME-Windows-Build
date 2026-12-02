@@ -21,6 +21,9 @@ constexpr float kLegacyPagerButtonWidth = 20.0f;
 constexpr float kCandidateIndexInset = 6.0f;
 constexpr float kStockWindowRadiusDp = 10.0f;
 constexpr float kStockCandidateRadiusDp = 6.0f;
+constexpr float kDesktopSelectionRadiusDp = 4.0f;
+constexpr float kDesktopSelectionInsetXDp = 2.0f;
+constexpr float kDesktopSelectionInsetYDp = 3.0f;
 
 // Runtime lookup keeps Windows 10 support and adds no new DLL dependency.
 void preferRoundedCandidateWindow(HWND window) {
@@ -569,15 +572,16 @@ void CandidateWindow::recalculateSize() {
         return;
     }
 
-    const auto& style = sharpTheme(skin_).metrics;
     const bool desktop = customSkin_ && usesDesktopCandidateStyle(customSkin_->spec.id);
+    const bool standalone = customSkin_ && usesStandaloneDesktopCandidateStyle(customSkin_->spec.id);
+    const auto& style = sharpTheme(standalone ? SkinPreset::SystemDefault : skin_).metrics;
     const bool vertical = layout_ == CandidateLayout::Vertical;
     const bool single = layout_ == CandidateLayout::SingleRow;
     const float rowHeight = std::max(layout_ == CandidateLayout::DoubleRow ? 36.0f : 32.0f, candidateHeightDp_);
     size_t start = 0, end = 0, page = 0, pages = 0;
     computePageBounds(start, end, page, pages);
 
-    const bool codeMarker = customSkin_ && (desktop || skin_ != SkinPreset::Brutal);
+    const bool codeMarker = customSkin_ && !standalone && (desktop || skin_ != SkinPreset::Brutal);
     const auto code = (codeMarker ? L"> " : L"") + utf8ToWide(composing_);
     const float codeWidth = measureTextWidthDip(dwriteFactory_, codeFormat_, code);
     singleCodeWidth_ = std::clamp(codeWidth + (desktop ? 27.0f : 25.0f), 82.0f, 190.0f);
@@ -649,8 +653,10 @@ void CandidateWindow::recalculateSize() {
 
 void CandidateWindow::updateWindowRegion() {
     if (!hwnd_) return;
-    if (!customSkin_) {
-        const int radius = toastActive_ ? height_ / 2 : scaleForDpi(static_cast<int>(kStockWindowRadiusDp));
+    const bool standalone = customSkin_ && usesStandaloneDesktopCandidateStyle(customSkin_->spec.id);
+    if (!customSkin_ || standalone) {
+        const float radiusDp = standalone ? kStandaloneDesktopCandidateRadius : kStockWindowRadiusDp;
+        const int radius = toastActive_ ? height_ / 2 : static_cast<int>(std::lround(dpToPx(radiusDp)));
         HRGN region = CreateRoundRectRgn(0, 0, width_ + 1, height_ + 1, radius * 2, radius * 2);
         if (region && !SetWindowRgn(hwnd_, region, TRUE)) DeleteObject(region);
         preferRoundedCandidateWindow(hwnd_);
@@ -929,9 +935,10 @@ void CandidateWindow::onPaint() {
         return;
     }
 
-    const auto& metrics = sharpTheme(skin_).metrics;
     const auto* custom = customSkin_ ? &customSkin_->theme() : nullptr;
     const bool desktop = customSkin_ && usesDesktopCandidateStyle(customSkin_->spec.id);
+    const bool standalone = customSkin_ && usesStandaloneDesktopCandidateStyle(customSkin_->spec.id);
+    const auto& metrics = sharpTheme(standalone ? SkinPreset::SystemDefault : skin_).metrics;
     auto palette = custom ? skin::palette(*custom) : sharpPalette(skin_, darkMode_);
     const bool vertical = layout_ == CandidateLayout::Vertical;
     const bool single = layout_ == CandidateLayout::SingleRow;
@@ -986,7 +993,7 @@ void CandidateWindow::onPaint() {
         const auto deck = custom ? custom->color(skin::ColorRole::Background) : chrome.keyboard;
         fill(rect(0, 0, w, h), argb(deck));
         drawCustomImage(skin::ImageRole::Deck, rect(0, 0, w, h));
-        if (custom) {
+        if (custom && !standalone) {
             brush->SetColor(toD2DColor(color(palette.windowOuterBorder)));
             renderTarget_->DrawRectangle(rect(edge * .5f, edge * .5f, w - edge * .5f, h - edge * .5f), brush, edge);
         }
@@ -1054,7 +1061,7 @@ void CandidateWindow::onPaint() {
                 const float separatorWidth = desktop ? 1.0f : 1.5f;
                 fill(rect(codeRight - separatorWidth, edge, codeRight, bottom), desktop ? dividerInk : palette.accent);
             } else if (desktop || skin_ != SkinPreset::Typewriter) {
-                const float divInset = desktop || isReference ? 8.0f : 0.0f;
+                const float divInset = standalone ? 10.0f : (desktop || isReference ? 8.0f : 0.0f);
                 fill(rect(left + divInset, headerBottom - 1, right - divInset, headerBottom), dividerInk);
             }
 
@@ -1092,7 +1099,16 @@ void CandidateWindow::onPaint() {
                 const auto cell = rect(vertical ? left : x, y, (vertical ? left : x) + width, std::min(bottom, y + rowHeight));
                 const bool active = !pending_ && static_cast<int>(index) == selectedIndex_;
                 if (active) {
-                    if (custom) {
+                    if (standalone) {
+                        const auto plate = rect(cell.left + kDesktopSelectionInsetXDp, cell.top + kDesktopSelectionInsetYDp,
+                            cell.right - kDesktopSelectionInsetXDp, cell.bottom - kDesktopSelectionInsetYDp);
+                        if (plate.right > plate.left && plate.bottom > plate.top) {
+                            const float radius = std::min({kDesktopSelectionRadiusDp,
+                                (plate.right - plate.left) * .5f, (plate.bottom - plate.top) * .5f});
+                            brush->SetColor(toD2DColor(color(palette.candidateActiveBg)));
+                            renderTarget_->FillRoundedRectangle(D2D1::RoundedRect(plate, radius, radius), brush);
+                        }
+                    } else if (custom) {
                         fill(cell, palette.candidateActiveBg);
                         drawCustomImage(skin::ImageRole::Selection, cell);
                     } else if (cell.right - cell.left > 4 && cell.bottom - cell.top > 4) {
@@ -1152,11 +1168,16 @@ void CandidateWindow::onPaint() {
                 }
             }
         }
-        if (!custom && !toastActive_) {
-            brush->SetColor(toD2DColor(color(palette.windowOuterBorder)));
+        if (standalone || (!custom && !toastActive_)) {
+            const auto border = color(palette.windowOuterBorder);
+            const auto frameInk = standalone ? ColorArgb::lerp(deck, border, .55f) : border;
+            const float radius = standalone
+                ? (toastActive_ ? (h - edge) * .5f : kStandaloneDesktopCandidateRadius)
+                : kStockWindowRadiusDp;
+            brush->SetColor(toD2DColor(frameInk));
             renderTarget_->DrawRoundedRectangle(D2D1::RoundedRect(
                 rect(edge * .5f, edge * .5f, w - edge * .5f, h - edge * .5f),
-                kStockWindowRadiusDp, kStockWindowRadiusDp), brush, edge);
+                radius, radius), brush, edge);
         }
         brush->Release();
     }

@@ -22,12 +22,22 @@ struct CandidateWindowTestAccess {
     static const std::wstring& visibleCode(const CandidateWindow& window) { return window.visibleCode_; }
     static bool codeFits(const CandidateWindow& window) {
         const auto& metrics = sharpTheme(window.skin_).metrics;
-        const float border = static_cast<float>(metrics.outerBorderWidthPx);
-        const float width = window.width_ * 96.0f / static_cast<float>(window.dpi_) - metrics.hardShadowOffsetPx;
+        const bool standalone = window.customSkin_ && usesStandaloneDesktopCandidateStyle(window.customSkin_->spec.id);
+        const float border = standalone ? 1.0f : static_cast<float>(metrics.outerBorderWidthPx);
+        const float shadow = standalone ? 0.0f : static_cast<float>(metrics.hardShadowOffsetPx);
+        const float width = window.width_ * 96.0f / static_cast<float>(window.dpi_) - shadow;
         const bool single = window.layout_ == CandidateLayout::SingleRow;
         const float codeRight = single ? border + window.singleCodeWidth_ : width - border;
         const auto header = desktopCandidateHeaderBounds(border, codeRight, !single);
         return window.visibleCodeWidthDp_ <= header.codeRight - header.codeLeft + 0.01f;
+    }
+    static bool roundedPlate(const CandidateWindow& window) {
+        const HRGN region = CreateRectRgn(0, 0, 0, 0);
+        if (!region) return false;
+        const bool rounded = GetWindowRgn(window.hwnd_, region) != ERROR &&
+            !PtInRegion(region, 0, 0) && PtInRegion(region, window.width_ / 2, window.height_ / 2);
+        DeleteObject(region);
+        return rounded;
     }
     static void paint(CandidateWindow& window) {
         // Exercise Direct2D and the hit regions the painter creates while the HWND remains hidden.
@@ -170,11 +180,16 @@ int main(){
         std::string_view id;
         std::string_view base;
         char hashByte;
+        bool standalone = false;
+        CandidateLayout representativeLayout = CandidateLayout::DoubleRow;
     };
     const DesktopPack desktopPacks[]{
         {"fangcun.grass-mechanical", "mechanical", '1'},
         {"fangcun.geek-mechanical", "brutal", '2'},
         {"fangcun.frosted-glass", "mechanical", '3'},
+        {"fangcun.win-silver-mist", "mechanical", '4', true, CandidateLayout::DoubleRow},
+        {"fangcun.win-ink-paper", "typewriter", '5', true, CandidateLayout::Vertical},
+        {"fangcun.win-graphite", "brutal", '6', true, CandidateLayout::SingleRow},
     };
     const std::vector<std::string> words{
         "搭", "大", "da", "打", "答", "凑", "臻", "cz", "睥", "示", "思路", "所以",
@@ -192,6 +207,7 @@ int main(){
             candidate.setCustomSkin(root, std::string(desktop.id), desktopHash, dark);
             CHECK(waitCandidateStyle(candidate, desktopHash), "Desktop skin fixture loads through the native worker");
             for (const auto layout : {CandidateLayout::DoubleRow, CandidateLayout::SingleRow, CandidateLayout::Vertical}) {
+                if (desktop.standalone && layout != desktop.representativeLayout) continue;
                 candidate.setLayout(layout);
                 const auto update = [&](const std::string& code, int selected, bool pending = false) {
                     candidate.update(code, words, selected, pending, fangcun::InputScheme::Pinyin,
@@ -203,8 +219,10 @@ int main(){
                 CHECK(desktopPrimary && desktopPrimary->GetFontSize() == fangcun::desktopFirstCandidateSize(30) &&
                       desktopIndex && desktopIndex->GetFontSize() == 11.0f,
                       "All desktop layouts use the same compact emphasis and number format");
-                CHECK(CandidateWindowTestAccess::visibleCode(candidate) == L"> da",
-                      "All desktop skins use the same visible composition prefix");
+                CHECK(CandidateWindowTestAccess::visibleCode(candidate) == (desktop.standalone ? L"da" : L"> da"),
+                      "The Windows-only skins show bare code while the previous collection keeps its prefix");
+                CHECK(CandidateWindowTestAccess::roundedPlate(candidate) == desktop.standalone,
+                      "The Windows-only skins round the candidate frame without changing the previous collection");
                 update(longCode, 5);
                 const auto& visible = CandidateWindowTestAccess::visibleCode(candidate);
                 CHECK(!visible.empty() && visible.front() == L'\u2026' && visible.ends_with(L"wan'shang") &&

@@ -9,8 +9,15 @@
 
 namespace fangcun {
 
+inline constexpr bool usesStandaloneDesktopCandidateStyle(std::string_view skinId) {
+    return skinId == "fangcun.win-silver-mist" ||
+           skinId == "fangcun.win-ink-paper" ||
+           skinId == "fangcun.win-graphite";
+}
+
 inline constexpr bool usesDesktopCandidateStyle(std::string_view skinId) {
-    return skinId == "fangcun.grass-mechanical" ||
+    return usesStandaloneDesktopCandidateStyle(skinId) ||
+           skinId == "fangcun.grass-mechanical" ||
            skinId == "fangcun.geek-mechanical" ||
            skinId == "fangcun.frosted-glass";
 }
@@ -21,6 +28,7 @@ inline constexpr float desktopFirstCandidateSize(int configuredSize) {
 
 inline constexpr float kDesktopCandidateIndexWidth = 16.0f;
 inline constexpr float kDesktopPagerButtonWidth = 22.0f;
+inline constexpr float kStandaloneDesktopCandidateRadius = 7.0f;
 
 struct DesktopCandidateHeaderBounds {
     float codeLeft;
