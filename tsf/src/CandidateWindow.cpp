@@ -16,7 +16,7 @@ constexpr wchar_t kCandidateWndClass[] = L"FangCunCandidateWindowClass";
 constexpr wchar_t kUiFontFamily[] = L"Microsoft YaHei UI";
 constexpr float kCandidateTrailingPadding = 6.0f;
 constexpr float kAuxiliaryCodeWidth = 74.0f;
-constexpr float kPagerWidth = 40.0f;
+constexpr float kLegacyPagerButtonWidth = 20.0f;
 
 constexpr float kCandidateIndexInset = 6.0f;
 constexpr float kStockWindowRadiusDp = 10.0f;
@@ -36,8 +36,20 @@ void preferRoundedCandidateWindow(HWND window) {
     }
 }
 
-float candidateIndexWidth(const SharpIme::WinMetrics& metrics) {
+float candidateIndexWidth(const SharpIme::WinMetrics& metrics, bool desktop) {
+    if (desktop) return kDesktopCandidateIndexWidth;
     return metrics.hardShadowOffsetPx > 0 ? 23.0f : 14.0f;
+}
+
+float candidateIndexInset(bool vertical, bool desktop) {
+    return vertical ? (desktop ? 10.0f : 14.0f) : kCandidateIndexInset;
+}
+
+ColorArgb readableCandidateCaret(ColorArgb accent, ColorArgb header, ColorArgb codeInk) {
+    const float a = accent.relativeLuminance();
+    const float b = header.relativeLuminance();
+    const float contrast = (std::max(a, b) + .05f) / (std::min(a, b) + .05f);
+    return contrast >= 3.0f ? accent : codeInk;
 }
 
 template <typename T>
@@ -447,10 +459,14 @@ void CandidateWindow::recomputeHeaderBudget() {
     const wchar_t* codeFont = !customSkin_ || mono ? L"Consolas" : serif ? L"Georgia" : kUiFontFamily;
     const wchar_t* indexFont = !customSkin_ || mono ? L"Consolas" : kUiFontFamily;
     const std::array<std::wstring_view, 3> fonts{candidateFont, codeFont, indexFont};
-    // Mode/profile activation can change the effective family without changing
-    // skin, size or DPI. Color-only revisions deliberately reuse this budget.
+    const bool desktop = customSkin_ && usesDesktopCandidateStyle(customSkin_->spec.id);
+    const float firstSize = desktop ? desktopFirstCandidateSize(firstCandidateSize_) : static_cast<float>(firstCandidateSize_);
+    const float indexSize = static_cast<float>(HeaderMetricsSpec::kCandidateIndexSp + (desktop || !customSkin_ ? 2 : 0));
+    // An imported file can change the effective face or scale without changing the base.
     if (lastBudgetSkin_ == skin_ && lastBudgetFirstSize_ == firstCandidateSize_ &&
-        lastBudgetDpi_ == dpi_ && lastBudgetFonts_ == fonts && primaryFormat_) {
+        lastBudgetDpi_ == dpi_ && lastBudgetFonts_ == fonts &&
+        primaryFormat_ && primaryFormat_->GetFontSize() == firstSize &&
+        indexFormat_ && indexFormat_->GetFontSize() == indexSize) {
         return;
     }
 
@@ -472,9 +488,9 @@ void CandidateWindow::recomputeHeaderBudget() {
     };
 
     makeFormat(static_cast<float>(HeaderMetricsSpec::kCodeSp + 1), DWRITE_FONT_WEIGHT_MEDIUM, &codeFormat_, codeFont);
-    makeFormat(static_cast<float>(firstCandidateSize_), DWRITE_FONT_WEIGHT_MEDIUM, &primaryFormat_, candidateFont);
+    makeFormat(firstSize, DWRITE_FONT_WEIGHT_MEDIUM, &primaryFormat_, candidateFont);
     makeFormat(static_cast<float>(HeaderMetricsSpec::kOtherCandidateSp), DWRITE_FONT_WEIGHT_NORMAL, &secondaryFormat_, candidateFont);
-    makeFormat(static_cast<float>(HeaderMetricsSpec::kCandidateIndexSp + (customSkin_ ? 0 : 2)), DWRITE_FONT_WEIGHT_NORMAL, &indexFormat_, indexFont);
+    makeFormat(indexSize, DWRITE_FONT_WEIGHT_NORMAL, &indexFormat_, indexFont);
 
     const DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
     for (auto* format : {primaryFormat_, secondaryFormat_}) {
@@ -554,17 +570,21 @@ void CandidateWindow::recalculateSize() {
     }
 
     const auto& style = sharpTheme(skin_).metrics;
+    const bool desktop = customSkin_ && usesDesktopCandidateStyle(customSkin_->spec.id);
     const bool vertical = layout_ == CandidateLayout::Vertical;
     const bool single = layout_ == CandidateLayout::SingleRow;
     const float rowHeight = std::max(layout_ == CandidateLayout::DoubleRow ? 36.0f : 32.0f, candidateHeightDp_);
     size_t start = 0, end = 0, page = 0, pages = 0;
     computePageBounds(start, end, page, pages);
 
-    const auto code = (customSkin_ && skin_ != SkinPreset::Brutal ? L"> " : L"") + utf8ToWide(composing_);
+    const bool codeMarker = customSkin_ && (desktop || skin_ != SkinPreset::Brutal);
+    const auto code = (codeMarker ? L"> " : L"") + utf8ToWide(composing_);
     const float codeWidth = measureTextWidthDip(dwriteFactory_, codeFormat_, code);
-    singleCodeWidth_ = std::clamp(codeWidth + 25.0f, 82.0f, 190.0f);
-    const float pagerWidth = !vertical && pages > 1 ? kPagerWidth : 0.0f;
-    const float candidatePadding = kCandidateIndexInset + candidateIndexWidth(style) + kCandidateTrailingPadding;
+    singleCodeWidth_ = std::clamp(codeWidth + (desktop ? 27.0f : 25.0f), 82.0f, 190.0f);
+    const float pagerButtonWidth = desktop ? kDesktopPagerButtonWidth : kLegacyPagerButtonWidth;
+    const float pagerWidth = !vertical && pages > 1 ? pagerButtonWidth * 2.0f : 0.0f;
+    const float inset = candidateIndexInset(vertical && desktop, desktop);
+    const float candidatePadding = inset + candidateIndexWidth(style, desktop) + kCandidateTrailingPadding;
     float contentWidth = pagerWidth;
     horizontalCellWidths_.clear();
     if (!vertical) horizontalCellWidths_.reserve(end - start);
@@ -572,7 +592,7 @@ void CandidateWindow::recalculateSize() {
         const float wordWidth = measureTextWidthDip(dwriteFactory_, index == start ? primaryFormat_ : secondaryFormat_,
             utf8ToWide(candidates_[index]));
         const float itemWidth = std::ceil(wordWidth) + candidatePadding;
-        if (vertical) contentWidth = std::max(contentWidth, itemWidth + kAuxiliaryCodeWidth);
+        if (vertical) contentWidth = std::max(contentWidth, itemWidth + (desktop ? 0.0f : kAuxiliaryCodeWidth));
         else {
             horizontalCellWidths_.push_back(itemWidth);
             contentWidth += itemWidth;
@@ -582,7 +602,7 @@ void CandidateWindow::recalculateSize() {
     const float shadow = static_cast<float>(style.hardShadowOffsetPx);
     const bool isReference = skin_ != SkinPreset::Brutal;
     const float topChrome = 0.0f;
-    const float verticalFooter = (vertical && (!isReference || pages > 1)) ? 24.0f : 4.0f;
+    const float verticalFooter = vertical && (pages > 1 || (!desktop && !isReference)) ? 24.0f : 4.0f;
     float totalHeight = single ? rowHeight : codeHeightDp_ + rowHeight + topChrome;
     if (vertical) totalHeight = topChrome + codeHeightDp_ + rowHeight * std::max<size_t>(1, end - start) + verticalFooter;
     if (single) contentWidth += singleCodeWidth_;
@@ -615,12 +635,13 @@ void CandidateWindow::recalculateSize() {
     // This is display-only; the original code still determines all layout sizes.
     const float plateWidth = static_cast<float>(width_) * 96.0f / static_cast<float>(dpi_) - shadow;
     const float codeRight = single ? border + singleCodeWidth_ : plateWidth - border;
-    const float ledWidth = 0.0f;
-    const bool showPageCount = !isReference || pages > 1;
-    const float labelRight = codeRight - (single ? 9.0f : (showPageCount ? 43.0f : 8.0f) + ledWidth);
-    const float caretWidth = skin_ == SkinPreset::Typewriter ? 2.6f : (skin_ == SkinPreset::WoodType ? 1.2f : 2.0f);
-    const float caretSpace = skin_ == SkinPreset::Terminal ? 0.0f : 4.0f + caretWidth;
-    visibleCode_ = fitPreeditTail(code, labelRight - (border + 9.0f) - caretSpace,
+    const bool showPageCount = pages > 1 || (!desktop && !isReference);
+    const auto header = desktopCandidateHeaderBounds(border, codeRight, !single && showPageCount);
+    const float codeLeft = desktop ? header.codeLeft : border + 9.0f;
+    const float textRight = desktop ? header.codeRight : codeRight - (single ? 9.0f : (showPageCount ? 43.0f : 8.0f));
+    const float caretWidth = desktop ? 1.5f : skin_ == SkinPreset::Typewriter ? 2.6f : (skin_ == SkinPreset::WoodType ? 1.2f : 2.0f);
+    const float caretSpace = !desktop && skin_ == SkinPreset::Terminal ? 0.0f : 4.0f + caretWidth;
+    visibleCode_ = fitPreeditTail(code, textRight - codeLeft - caretSpace,
         [this](const std::wstring& value) { return measureTextWidthDip(dwriteFactory_, codeFormat_, value); });
     visibleCodeWidthDp_ = measureTextWidthDip(dwriteFactory_, codeFormat_, visibleCode_);
     updateWindowRegion();
@@ -910,6 +931,7 @@ void CandidateWindow::onPaint() {
 
     const auto& metrics = sharpTheme(skin_).metrics;
     const auto* custom = customSkin_ ? &customSkin_->theme() : nullptr;
+    const bool desktop = customSkin_ && usesDesktopCandidateStyle(customSkin_->spec.id);
     auto palette = custom ? skin::palette(*custom) : sharpPalette(skin_, darkMode_);
     const bool vertical = layout_ == CandidateLayout::Vertical;
     const bool single = layout_ == CandidateLayout::SingleRow;
@@ -1027,32 +1049,39 @@ void CandidateWindow::onPaint() {
                 renderTarget_->PopAxisAlignedClip();
             }
             const bool isReference = skin_ != SkinPreset::Brutal;
+            const auto dividerInk = desktop ? argb(color(palette.innerDivider).withAlpha(.45f)) : palette.innerDivider;
             if (single) {
-                fill(rect(codeRight - 1.5f, edge, codeRight, bottom), palette.accent);
-            } else if (skin_ != SkinPreset::Typewriter) {
-                const float divInset = isReference ? 8.0f : 0.0f;
-                fill(rect(left + divInset, headerBottom - 1, right - divInset, headerBottom), palette.innerDivider);
+                const float separatorWidth = desktop ? 1.0f : 1.5f;
+                fill(rect(codeRight - separatorWidth, edge, codeRight, bottom), desktop ? dividerInk : palette.accent);
+            } else if (desktop || skin_ != SkinPreset::Typewriter) {
+                const float divInset = desktop || isReference ? 8.0f : 0.0f;
+                fill(rect(left + divInset, headerBottom - 1, right - divInset, headerBottom), dividerInk);
             }
 
-            const float ledWidth = 0.0f;
-            const bool showPageCount = !isReference || pages > 1;
-            const float labelRight = codeRight - (single ? 9.0f : (showPageCount ? 43.0f : 8.0f) + ledWidth);
-            const float codeX = left + 9;
+            const bool showPageCount = pages > 1 || (!desktop && !isReference);
+            const auto headerBounds = desktopCandidateHeaderBounds(left, codeRight, !single && showPageCount);
+            const float codeX = desktop ? headerBounds.codeLeft : left + 9.0f;
+            const float labelRight = desktop ? headerBounds.codeRight : codeRight - (single ? 9.0f : (showPageCount ? 43.0f : 8.0f));
             const std::wstring preedit = utf8ToWide(composing_);
             const auto codeInk = custom ? argb(custom->color(skin::ColorRole::CodeText)) : palette.textSecondary;
             const auto secondaryInk = skin_ == SkinPreset::Terminal ? palette.textSecondary : argb(chrome.secondary);
             text(visibleCode_, codeFormat_, rect(codeX, codeTop, labelRight, headerBottom), codeInk);
-            if (skin_ != SkinPreset::Terminal) {
-                const float caretW = skin_ == SkinPreset::Typewriter ? 2.6f : (skin_ == SkinPreset::WoodType ? 1.2f : 2.0f);
+            if (desktop || skin_ != SkinPreset::Terminal) {
+                const float caretW = desktop ? 1.5f : skin_ == SkinPreset::Typewriter ? 2.6f : (skin_ == SkinPreset::WoodType ? 1.2f : 2.0f);
                 const float caret = std::min(labelRight - caretW, codeX + visibleCodeWidthDp_ + 4.0f);
-                fill(rect(caret, (headerBottom + codeTop - 15) / 2, caret + caretW, (headerBottom + codeTop + 15) / 2),
-                    custom ? palette.accent : darkMode_ ? 0xFFF5C15A : 0xFFE9A520);
+                const auto caretInk = desktop ? argb(readableCandidateCaret(color(palette.accent),
+                    color(palette.windowHeaderBg), color(codeInk))) :
+                    custom ? palette.accent : darkMode_ ? 0xFFF5C15A : 0xFFE9A520;
+                fill(rect(caret, (headerBottom + codeTop - 15) / 2, caret + caretW, (headerBottom + codeTop + 15) / 2), caretInk);
             }
             if (!single && showPageCount) {
-                text(pageLabel, indexFormat_, rect(labelRight + 5, codeTop, right - 8 - ledWidth, headerBottom), secondaryInk, true);
+                const float pageLeft = desktop ? headerBounds.pageLeft : labelRight + 5.0f;
+                const float pageRight = desktop ? headerBounds.pageRight : right - 8.0f;
+                text(pageLabel, indexFormat_, rect(pageLeft, codeTop, pageRight, headerBottom), secondaryInk, true);
             }
             const float footerTop = vertical ? bottom - 24 : (single ? edge : headerBottom);
-            const float pagerLeft = right - kPagerWidth;
+            const float pagerButtonWidth = desktop ? kDesktopPagerButtonWidth : kLegacyPagerButtonWidth;
+            const float pagerLeft = right - pagerButtonWidth * 2.0f;
             float x = single ? codeRight : left;
             for (size_t index = start; index < end; ++index) {
                 const size_t local = index - start;
@@ -1079,12 +1108,12 @@ void CandidateWindow::onPaint() {
                         rect(cell.left + 2, cell.top + 2, cell.right - 2, cell.bottom - 2),
                         kStockCandidateRadiusDp, kStockCandidateRadiusDp), brush);
                 }
-                if (vertical && !isReference) fill(rect(cell.left, cell.bottom - 1, cell.right, cell.bottom), palette.innerDivider);
+                if (vertical && !isReference) fill(rect(cell.left, cell.bottom - 1, cell.right, cell.bottom), dividerInk);
                 std::wstring number = std::to_wstring(local + 1);
-                if (skin_ == SkinPreset::Brutal) number = L"[" + number + L"]";
-                const float indexX = cell.left + (vertical ? 14.0f : kCandidateIndexInset);
-                const float wordX = indexX + candidateIndexWidth(metrics);
-                const bool hasCode = vertical && active && !preedit.empty() && !isReference;
+                if (!desktop && skin_ == SkinPreset::Brutal) number = L"[" + number + L"]";
+                const float indexX = cell.left + candidateIndexInset(vertical, desktop);
+                const float wordX = indexX + candidateIndexWidth(metrics, desktop);
+                const bool hasCode = !desktop && vertical && active && !preedit.empty() && !isReference;
                 const float wordRight = cell.right - kCandidateTrailingPadding - (hasCode ? kAuxiliaryCodeWidth : 0.0f);
                 // Desktop 1-9 shortcuts remain visible in every skin and layout.
                 text(number, indexFormat_, rect(indexX, y, wordX, cell.bottom),
@@ -1098,20 +1127,25 @@ void CandidateWindow::onPaint() {
                 x += width;
             }
 
-            if (vertical && showPageCount) {
+            if (vertical && showPageCount && !desktop) {
                 fill(rect(left, footerTop, right, bottom), palette.windowHeaderBg);
                 text(pageLabel, indexFormat_, rect(left + 9, footerTop, pagerLeft, bottom), secondaryInk);
             }
             if (pages > 1) {
+                if (desktop) fill(rect(pagerLeft, footerTop, right, bottom), palette.windowBg);
                 for (int direction : {-1, 1}) {
                     const bool enabled = !pending_ && (direction < 0 ? page > 0 : page + 1 < pages);
-                    const float startX = pagerLeft + (direction > 0 ? 20 : 0);
-                    const auto cell = rect(startX, footerTop, startX + 20, bottom);
-                    if (custom) drawCustomImage(skin::ImageRole::KeyFunction, cell);
-                    fill(rect(startX, footerTop, startX + 1, bottom), palette.innerDivider);
-                    // Geometry of the pack's chevron-left/right icons, centered in the page cell.
-                    const float cx = startX + 10, cy = (footerTop + bottom) * .5f;
-                    brush->SetColor(toD2DColor(color(enabled ? (vertical ? argb(chrome.text) : palette.textPrimary) : palette.innerDivider)));
+                    const float startX = pagerLeft + (direction > 0 ? pagerButtonWidth : 0.0f);
+                    const auto cell = rect(startX, footerTop, startX + pagerButtonWidth, bottom);
+                    if (custom && !desktop) drawCustomImage(skin::ImageRole::KeyFunction, cell);
+                    const float inset = desktop ? 5.0f : 0.0f;
+                    fill(rect(startX, footerTop + inset, startX + 1, bottom - inset), dividerInk);
+                    const float cx = startX + pagerButtonWidth * .5f, cy = (footerTop + bottom) * .5f;
+                    const auto desktopArrow = enabled ? palette.textPrimary :
+                        argb(ColorArgb::lerp(color(palette.windowBg), color(palette.textPrimary), .42f));
+                    const auto arrowInk = desktop ? desktopArrow :
+                        enabled ? (vertical ? argb(chrome.text) : palette.textPrimary) : palette.innerDivider;
+                    brush->SetColor(toD2DColor(color(arrowInk)));
                     renderTarget_->DrawLine(D2D1::Point2F(cx - direction * 2, cy - 4), D2D1::Point2F(cx + direction * 2, cy), brush, 1.5f);
                     renderTarget_->DrawLine(D2D1::Point2F(cx + direction * 2, cy), D2D1::Point2F(cx - direction * 2, cy + 4), brush, 1.5f);
                     if (enabled) (direction < 0 ? prevPageRect_ : nextPageRect_) = hitRect(cell);

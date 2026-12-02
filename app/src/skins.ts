@@ -16,6 +16,7 @@ interface AppliedTheme { skin: string; dark: boolean; themeMode: string; customS
 const native = isTauri();
 const mode = new URLSearchParams(location.search).get("mode") ?? "main";
 const main = mode === "main";
+const desktopCandidateSkins = new Set(["fangcun.frosted-glass", "fangcun.grass-mechanical", "fangcun.geek-mechanical"]);
 const roles: Role[] = ["deck", "toolbar", "code", "candidates", "selection", "keyNormal", "keyFunction", "keyAction"];
 const colorNames: ColorName[] = ["background", "surface", "border", "function", "text", "muted", "accent", "onAccent", "pressed", "toolbar", "candidateBackground", "candidateText", "selection", "onSelection", "keyText", "keyHint", "functionText", "codeText"];
 const variables: Record<ColorName, string[]> = {
@@ -26,7 +27,7 @@ const variables: Record<ColorName, string[]> = {
   candidateText: ["--candidate-ink", "--fc-candidate-text"], selection: ["--ime-cand-active-bg"], onSelection: ["--ime-cand-active-text"],
   keyText: ["--fc-key-text"], keyHint: ["--fc-key-hint"], functionText: ["--fc-function-text"], codeText: ["--fc-code-text"],
 };
-const ownedVariables = [...Object.values(variables).flat(), "--ime-deck", "--ime-paper", "--ime-screen", "--ime-crt-code", "--glow-a", "--glow-b", "--fc-font", "--fc-press-offset"];
+const ownedVariables = [...Object.values(variables).flat(), "--ime-deck", "--ime-paper", "--ime-screen", "--ime-crt-code", "--glow-a", "--glow-b", "--fc-font", "--fc-press-offset", "--fc-candidate-caret"];
 const CAS_ERROR = "皮肤列表已更新，请重新读取后重试";
 const knownErrors = new Set([
   CAS_ERROR, "本地皮肤导入已关闭",
@@ -146,6 +147,19 @@ function decorate(selector: string, active: ActivePack, tone: Tone, role: Role):
     imageRole(target, active, tone, role);
   });
 }
+function candidateCaretColor(colors: SkinTheme["colors"]): string {
+  const luminance = (hex: string) => {
+    const linear = (offset: number) => {
+      const value = parseInt(hex.slice(offset, offset + 2), 16) / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    };
+    return linear(1) * 0.2126 + linear(3) * 0.7152 + linear(5) * 0.0722;
+  };
+  const accent = luminance(colors.accent);
+  const toolbar = luminance(colors.toolbar);
+  const contrast = (Math.max(accent, toolbar) + 0.05) / (Math.min(accent, toolbar) + 0.05);
+  return contrast >= 3 ? colors.accent : colors.codeText;
+}
 function applyActive(): void {
   contentObserver.disconnect();
   clearCustom();
@@ -154,6 +168,15 @@ function applyActive(): void {
     && library?.activeId === "local:" + active.manifest.id
     && (theme.customSkinId === undefined || (theme.customSkinId === active.manifest.id
       && (!theme.customSkinHash || theme.customSkinHash === active.hash)));
+  const desktop = !!(active && matchesSelection && desktopCandidateSkins.has(active.manifest.id));
+  const previews = document.querySelectorAll<HTMLElement>(".cand-window");
+  previews.forEach(preview => {
+    preview.toggleAttribute("data-desktop-candidates", desktop);
+    const bracketed = !desktop && preview.dataset.imeTheme === "brutal";
+    preview.querySelectorAll<HTMLElement>(".cand-num").forEach((node, index) => {
+      node.textContent = bracketed ? `[${index + 1}]` : String(index + 1);
+    });
+  });
   if (!active || !matchesSelection) {
     const light = el("showcase-light-label"), dark = el("showcase-dark-label");
     if (light) light.textContent = "系统默认 · 浅色候选窗";
@@ -168,9 +191,10 @@ function applyActive(): void {
   decorate(".mini-pill,.mode-pill,.btn-restore,.clip-icon-btn,.fb-tool-btn,.fb-lang-badge,.sb-btn,.ai-secondary,.ai-modes button", active, tone, "keyFunction");
   decorate(".btn-finish,.ai-primary,.skin-action-primary", active, tone, "keyAction");
   decorate(".nav-item.is-active,.clip-view-tabs button[aria-selected=true]", active, tone, "selection");
-  document.querySelectorAll<HTMLElement>(".cand-window").forEach(preview => {
+  previews.forEach(preview => {
     const previewTone: Tone = preview.dataset.imeMode === "dark" ? "dark" : "light";
     applyColors(preview, active, previewTone); decorated.add(preview);
+    if (desktop) preview.style.setProperty("--fc-candidate-caret", candidateCaretColor(active.manifest.themes[previewTone].colors));
     imageRole(preview, active, previewTone, "candidates");
     preview.querySelectorAll<HTMLElement>(".cand-top-row").forEach(target => imageRole(target, active, previewTone, "code"));
     preview.querySelectorAll<HTMLElement>(".cand-pill.is-selected").forEach(target => imageRole(target, active, previewTone, "selection"));

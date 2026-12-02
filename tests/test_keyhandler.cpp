@@ -2,8 +2,10 @@
 #include "fangcun/CandidateCellLayout.hpp"
 #include "fangcun/ThemeConfig.hpp"
 
+#include <algorithm>
 #include <iostream>
 #include <limits>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -62,6 +64,57 @@ struct DeferredInputFixture {
 int runKeyHandlerTests() {
     using namespace fangcun;
     using namespace fangcun::tsf;
+
+    {
+        for (const auto id : {"fangcun.grass-mechanical", "fangcun.geek-mechanical", "fangcun.frosted-glass"}) {
+            KH_ASSERT(usesDesktopCandidateStyle(id),
+                      "Each supported package must use the compact desktop candidate style");
+        }
+        for (const auto id : {"", "fangcun.test", "fangcun.grass-mechanical-copy", "fangcun.silver-low-profile"}) {
+            KH_ASSERT(!usesDesktopCandidateStyle(id), "Unrelated packages must retain their candidate style");
+        }
+        KH_ASSERT(desktopFirstCandidateSize(15) == 16.0f && desktopFirstCandidateSize(16) == 16.0f &&
+                      desktopFirstCandidateSize(20) == 18.0f && desktopFirstCandidateSize(21) == 18.5f &&
+                      desktopFirstCandidateSize(30) == 23.0f && desktopFirstCandidateSize(31) == 23.0f,
+                  "Compact emphasis must keep the saved size meaningful while reducing the largest jump");
+        KH_ASSERT(kDesktopCandidateIndexWidth == 16.0f && kDesktopPagerButtonWidth == 22.0f,
+                  "The same index slot and page-button width must serve all desktop skins");
+
+        const auto paged = desktopCandidateHeaderBounds(8.0f, 188.0f, true);
+        KH_ASSERT(paged.codeLeft == 18.0f && paged.codeRight == 132.0f &&
+                      paged.pageLeft == 138.0f && paged.pageRight == 178.0f,
+                  "The measured preedit and right-aligned page count must have separate desktop slots");
+        const auto unpaged = desktopCandidateHeaderBounds(8.0f, 188.0f, false);
+        KH_ASSERT(unpaged.codeLeft == paged.codeLeft && unpaged.codeRight == paged.pageRight &&
+                      unpaged.pageLeft == unpaged.pageRight,
+                  "A one-page header must use the space reserved by a visible page count");
+        for (float width : {0.0f, 12.0f, 32.0f, 70.0f, 180.0f}) {
+            const auto header = desktopCandidateHeaderBounds(8.0f, 8.0f + width, true);
+            KH_ASSERT(8.0f <= header.codeLeft && header.codeLeft <= header.codeRight &&
+                          header.codeRight <= header.pageLeft && header.pageLeft <= header.pageRight &&
+                          header.pageRight <= 8.0f + width,
+                      "Even a very narrow desktop header must keep both text slots inside the window");
+            const auto measure = [](const std::wstring& value) { return static_cast<float>(value.size()) * 10.0f; };
+            const float codeBudget = header.codeRight - header.codeLeft;
+            const auto visible = fitPreeditTail(L"abcdefghijklmnopqrstuvwxyz", codeBudget, measure);
+            KH_ASSERT(measure(visible) <= codeBudget &&
+                          (visible.empty() || visible == L"\u2026" || visible.back() == L'z'),
+                      "Fitting long desktop preedit must preserve its tail without covering the page count");
+        }
+
+        for (std::size_t pageSize = 5; pageSize <= 9; ++pageSize) {
+            const float available = 320.0f - 2.0f * kDesktopPagerButtonWidth;
+            std::vector<float> cells(pageSize, 50.0f);
+            cells.front() = 260.0f;
+            fitHorizontalCandidateWidths(cells, available);
+            KH_ASSERT(std::accumulate(cells.begin(), cells.end(), 0.0f) <= available + 0.01f,
+                      "Constrained horizontal cells must leave space for both page buttons");
+            KH_ASSERT(std::all_of(cells.begin(), cells.end(), [](float width) {
+                          return width > kDesktopCandidateIndexWidth;
+                      }),
+                      "Constrained horizontal cells must retain an index and room for their word");
+        }
+    }
 
     {
         // Enlarged two-character first candidate, six normal candidates and a separate pager.
@@ -382,6 +435,44 @@ int runKeyHandlerTests() {
         KH_ASSERT(actPrior.handled && handler.currentPage() == 0 && handler.selectedIndex() == 0,
                   "PageUp should return to page 0");
         handler.resetContext();
+    }
+
+    {
+        for (std::size_t pageSize = 5; pageSize <= 9; ++pageSize) {
+            DeferredInputFixture fixture;
+            fixture.handler.setPageSize(pageSize);
+            std::vector<std::string> words;
+            for (std::size_t i = 0; i < pageSize + 2; ++i) {
+                words.push_back("词" + std::to_string(i));
+            }
+            KH_ASSERT(fixture.type('w').candidatesPending && !fixture.handler.selectCandidateIndex(0).commitText,
+                      "A provisional candidate cannot be clicked while the new page is pending");
+            KH_ASSERT(!fixture.handler.movePage(1).handled,
+                      "Paging without a ready candidate list has no effect");
+            fixture.reply(0, words);
+            KH_ASSERT(fixture.handler.totalPages() == 2 &&
+                          fixture.handler.movePage(-1).selectedIndex == 0,
+                      "The previous action on the first page cannot move the selection");
+            KH_ASSERT(fixture.handler.movePage(1).selectedIndex == static_cast<int>(pageSize) &&
+                          fixture.handler.pageStart() == pageSize,
+                      "A next-page click starts at the first index of the next configured page");
+            KH_ASSERT(fixture.handler.movePage(1).selectedIndex == static_cast<int>(pageSize),
+                      "The next action on the last page cannot move the selection");
+            KH_ASSERT(!fixture.handler.shouldEatKey({'3', '3'}) &&
+                          !fixture.handler.selectCandidateIndex(pageSize + 2).commitText,
+                      "A partial last page ignores a number or click beyond its candidates");
+            const auto mouseCommit = fixture.handler.selectCandidateIndex(pageSize + 1);
+            KH_ASSERT(mouseCommit.commitText && mouseCommit.textToCommit == words.back(),
+                      "The second mouse target on the last page maps to its global index");
+            fixture.accept(mouseCommit);
+
+            fixture.type('w');
+            fixture.reply(fixture.queries.size() - 1, words);
+            fixture.handler.movePage(1);
+            const auto digitCommit = fixture.handler.onKeyDown({'2', '2'});
+            KH_ASSERT(digitCommit.commitText && digitCommit.textToCommit == mouseCommit.textToCommit,
+                      "Page-local digits and mouse targets must choose the same candidate");
+        }
     }
 
     // 7. English mode toggle and CapsLock uppercase passthrough

@@ -1,10 +1,13 @@
 #include "CustomSkinCache.hpp"
 #include "CandidateWindow.hpp"
+#include "fangcun/CandidateCellLayout.hpp"
 #include <wrl/client.h>
 #include <chrono>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <filesystem>
+#include <string_view>
 #include <thread>
 #include <stdexcept>
 namespace fangcun::tsf {
@@ -15,6 +18,34 @@ struct CandidateWindowTestAccess {
         return hash.empty() ? !window.customSkin_ : window.customSkin_ && window.customSkin_->spec.hash == hash;
     }
     static IDWriteTextFormat* primary(const CandidateWindow& window) { return window.primaryFormat_; }
+    static IDWriteTextFormat* index(const CandidateWindow& window) { return window.indexFormat_; }
+    static const std::wstring& visibleCode(const CandidateWindow& window) { return window.visibleCode_; }
+    static bool codeFits(const CandidateWindow& window) {
+        const auto& metrics = sharpTheme(window.skin_).metrics;
+        const float border = static_cast<float>(metrics.outerBorderWidthPx);
+        const float width = window.width_ * 96.0f / static_cast<float>(window.dpi_) - metrics.hardShadowOffsetPx;
+        const bool single = window.layout_ == CandidateLayout::SingleRow;
+        const float codeRight = single ? border + window.singleCodeWidth_ : width - border;
+        const auto header = desktopCandidateHeaderBounds(border, codeRight, !single);
+        return window.visibleCodeWidthDp_ <= header.codeRight - header.codeLeft + 0.01f;
+    }
+    static void paint(CandidateWindow& window) {
+        // Exercise Direct2D and the hit regions the painter creates while the HWND remains hidden.
+        InvalidateRect(window.hwnd_, nullptr, FALSE);
+        SendMessageW(window.hwnd_, WM_PAINT, 0, 0);
+    }
+    static const std::vector<RECT>& cells(const CandidateWindow& window) { return window.candidateRects_; }
+    static const std::vector<size_t>& indices(const CandidateWindow& window) { return window.candidateIndices_; }
+    static RECT previous(const CandidateWindow& window) { return window.prevPageRect_; }
+    static RECT next(const CandidateWindow& window) { return window.nextPageRect_; }
+    static float buttonWidth(const CandidateWindow& window, RECT target) {
+        return (target.right - target.left) * 96.0f / static_cast<float>(window.dpi_);
+    }
+    static void click(CandidateWindow& window, RECT target) {
+        const LONG x = (target.left + target.right) / 2;
+        const LONG y = (target.top + target.bottom) / 2;
+        SendMessageW(window.hwnd_, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y));
+    }
     static std::wstring family(const CandidateWindow& window, bool code=false) {
         auto* format = code ? window.codeFormat_ : window.primaryFormat_;
         if (!format) return {};
@@ -33,8 +64,10 @@ struct CandidateWindowTestAccess {
 using namespace fangcun::tsf;
 using namespace fangcun::skin;
 #define CHECK(c,m) do{if(!(c)){std::cerr<<"[FAIL] "<<m<<" at "<<__LINE__<<'\n';return 1;}}while(false)
-std::string iniFixture(const std::string& hash){
-    std::string s="schema_version=1\nid=fangcun.test\nhash="+hash+"\nbase_skin=mechanical\nasset_scale=2\nfont_family=sans\npress_offset_dp=1\n";
+std::string iniFixture(const std::string& hash, std::string_view id = "fangcun.test",
+                       std::string_view base = "mechanical") {
+    std::string s = "schema_version=1\nid=" + std::string(id) + "\nhash=" + hash +
+        "\nbase_skin=" + std::string(base) + "\nasset_scale=2\nfont_family=sans\npress_offset_dp=1\n";
     for(const auto mode:{"light_","dark_"}){
         for(const auto key:colorNames)s+=std::string(mode)+std::string(key)+"=#123456\n";
         for(int i=0;i<4;++i)s+=std::string(mode)+"glow_"+std::to_string(i)+"=#abcdef\n";
@@ -96,7 +129,10 @@ int main(){
     std::filesystem::create_directories(profileRoot);
     const auto profileIni="schema_version=1\nbuiltin=wood_type\nhash="+profileHash+"\nfont_family=mono\ndark_candidate_text=#ff0000\n";
     writeBytes(profileRoot/"resolved.ini",profileIni.data(),profileIni.size());
-    CandidateWindow candidate([](size_t){},[]{});
+    std::vector<size_t> clickedCandidates;
+    std::vector<int> clickedPages;
+    CandidateWindow candidate([&](size_t index) { clickedCandidates.push_back(index); }, [] {},
+                              [&](int delta) { clickedPages.push_back(delta); });
     CHECK(candidate.create(nullptr),"Real candidate HWND and DirectWrite factory are available");
     candidate.setBuiltinStyle(root,"wood_type",profileHash,true);
     candidate.update("a",{"啊","阿"},0,false,fangcun::InputScheme::Pinyin,fangcun::SkinPreset::WoodType,true,20,true);
@@ -128,7 +164,114 @@ int main(){
     CHECK(CandidateWindowTestAccess::primary(candidate)==format&&CandidateWindowTestAccess::hasCandidateColor(candidate,0x65),"Only colors changed, so font formats remain cached");
     candidate.setCustomSkin(root,"","",true);
     CHECK(CandidateWindowTestAccess::neutral(candidate)&&CandidateWindowTestAccess::family(candidate)!=L"Consolas","Removing the last selected pack restores neutral type without a new key");
+
+    // Exercise the desktop style in the production WIC/DirectWrite/Direct2D path.
+    struct DesktopPack {
+        std::string_view id;
+        std::string_view base;
+        char hashByte;
+    };
+    const DesktopPack desktopPacks[]{
+        {"fangcun.grass-mechanical", "mechanical", '1'},
+        {"fangcun.geek-mechanical", "brutal", '2'},
+        {"fangcun.frosted-glass", "mechanical", '3'},
+    };
+    const std::vector<std::string> words{
+        "搭", "大", "da", "打", "答", "凑", "臻", "cz", "睥", "示", "思路", "所以",
+    };
+    const std::string longCode = std::string(140, 'x') + "wan'shang";
+    candidate.setPageSize(5);
+    for (const auto& desktop : desktopPacks) {
+        const std::string desktopHash(64, desktop.hashByte);
+        const auto desktopRoot = root / "skins" / desktopHash;
+        std::filesystem::create_directories(desktopRoot / "light");
+        const auto desktopIni = iniFixture(desktopHash, desktop.id, desktop.base);
+        writeBytes(desktopRoot / "resolved.ini", desktopIni.data(), desktopIni.size());
+        writeBytes(desktopRoot / "light/paper.png", png, sizeof(png));
+        for (const bool dark : {false, true}) {
+            candidate.setCustomSkin(root, std::string(desktop.id), desktopHash, dark);
+            CHECK(waitCandidateStyle(candidate, desktopHash), "Desktop skin fixture loads through the native worker");
+            for (const auto layout : {CandidateLayout::DoubleRow, CandidateLayout::SingleRow, CandidateLayout::Vertical}) {
+                candidate.setLayout(layout);
+                const auto update = [&](const std::string& code, int selected, bool pending = false) {
+                    candidate.update(code, words, selected, pending, fangcun::InputScheme::Pinyin,
+                                     fangcun::SkinPreset::SystemDefault, dark, 30, false);
+                };
+                update("da", 0);
+                auto* desktopPrimary = CandidateWindowTestAccess::primary(candidate);
+                auto* desktopIndex = CandidateWindowTestAccess::index(candidate);
+                CHECK(desktopPrimary && desktopPrimary->GetFontSize() == fangcun::desktopFirstCandidateSize(30) &&
+                      desktopIndex && desktopIndex->GetFontSize() == 11.0f,
+                      "All desktop layouts use the same compact emphasis and number format");
+                CHECK(CandidateWindowTestAccess::visibleCode(candidate) == L"> da",
+                      "All desktop skins use the same visible composition prefix");
+                update(longCode, 5);
+                const auto& visible = CandidateWindowTestAccess::visibleCode(candidate);
+                CHECK(!visible.empty() && visible.front() == L'\u2026' && visible.ends_with(L"wan'shang") &&
+                      CandidateWindowTestAccess::codeFits(candidate),
+                      "Long composition keeps the recent spelling and fits before the page-count slot");
+
+                CandidateWindowTestAccess::paint(candidate);
+                const auto previous = CandidateWindowTestAccess::previous(candidate);
+                const auto next = CandidateWindowTestAccess::next(candidate);
+                const auto& cells = CandidateWindowTestAccess::cells(candidate);
+                const auto& indices = CandidateWindowTestAccess::indices(candidate);
+                const std::vector<size_t> middleIndices{5, 6, 7, 8, 9};
+                CHECK(!IsRectEmpty(&previous) && !IsRectEmpty(&next) && previous.right == next.left &&
+                      previous.top == next.top && previous.bottom == next.bottom,
+                      "Middle-page navigation supplies two adjacent and equally placed hit targets");
+                CHECK(std::abs(CandidateWindowTestAccess::buttonWidth(candidate, next) - fangcun::kDesktopPagerButtonWidth) <= 1.0f,
+                      "The native pager uses its compact desktop width after DPI rounding");
+                CHECK(indices == middleIndices && cells.size() == middleIndices.size(),
+                      "The rendered page exposes only the configured slice and preserves global candidate indices");
+                for (const auto& cell : cells) {
+                    RECT overlap{};
+                    CHECK(!IsRectEmpty(&cell) && !IntersectRect(&overlap, &cell, &previous) &&
+                          !IntersectRect(&overlap, &cell, &next),
+                          "Word hit targets cannot overlap the compact pager");
+                }
+                clickedPages.clear();
+                clickedCandidates.clear();
+                CandidateWindowTestAccess::click(candidate, previous);
+                CandidateWindowTestAccess::click(candidate, next);
+                CandidateWindowTestAccess::click(candidate, cells[1]);
+                const std::vector<int> directions{-1, 1};
+                const std::vector<size_t> chosen{6};
+                CHECK(clickedPages == directions && clickedCandidates == chosen,
+                      "Both arrow hits and the middle page's second word dispatch the correct action");
+                const RECT secondCell = cells[1];
+
+                update("da", 5, true);
+                CandidateWindowTestAccess::paint(candidate);
+                const auto pendingPrev = CandidateWindowTestAccess::previous(candidate);
+                const auto pendingNext = CandidateWindowTestAccess::next(candidate);
+                CHECK(IsRectEmpty(&pendingPrev) && IsRectEmpty(&pendingNext),
+                      "Pending pages expose no enabled arrow targets");
+                CandidateWindowTestAccess::click(candidate, next);
+                CandidateWindowTestAccess::click(candidate, secondCell);
+                CHECK(clickedPages == directions && clickedCandidates == chosen,
+                      "Pending windows ignore stale arrow and candidate coordinates");
+
+                for (const int endpoint : {0, 10}) {
+                    update("da", endpoint);
+                    CandidateWindowTestAccess::paint(candidate);
+                    const auto endpointPrev = CandidateWindowTestAccess::previous(candidate);
+                    const auto endpointNext = CandidateWindowTestAccess::next(candidate);
+                    CHECK((!!IsRectEmpty(&endpointPrev)) == (endpoint == 0) &&
+                          (!!IsRectEmpty(&endpointNext)) == (endpoint == 10),
+                          "Each page endpoint disables only the arrow with no destination");
+                }
+            }
+        }
+    }
+    candidate.setCustomSkin(root, "fangcun.test", hash, false);
+    CHECK(waitCandidateStyle(candidate, hash), "An unrelated same-base package loads after the desktop glass");
+    candidate.update("da", words, 0, false, fangcun::InputScheme::Pinyin,
+                     fangcun::SkinPreset::SystemDefault, false, 30, false);
+    CHECK(CandidateWindowTestAccess::primary(candidate) &&
+          CandidateWindowTestAccess::primary(candidate)->GetFontSize() == 30.0f,
+          "Switching to an ordinary package invalidates the compact format cache");
     candidate.destroy();
-    cache.stop();std::cout<<"[PASS] Windows WIC, safe package colors, local font caching and retired builtin isolation checks passed\n";
+    cache.stop();std::cout<<"[PASS] Windows WIC, native desktop candidate layout, safe package colors, local font caching and retired builtin isolation checks passed\n";
     return 0;
 }

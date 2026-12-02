@@ -1524,6 +1524,8 @@ input, textarea, code { user-select: text; }
 .cand-window .cand-bottom-strip { gap: 0; padding: 0; border-top: 0; overflow-x: auto; }
 .cand-window .cand-pill { border: 0; margin: 0; padding: 6px; align-items: center; white-space: nowrap; font-size: 17px; }
 .cand-window .cand-pill .cand-num { font-size: 9px; }
+.cand-page-count { display: none; }
+.cand-window:not([data-desktop-candidates]) #preview-first-word { font-size: var(--preview-first-candidate-size, 20px); }
 .cand-window .cand-pill.is-selected {
   background: var(--ime-cand-active-bg); color: var(--ime-cand-active-text);
 }

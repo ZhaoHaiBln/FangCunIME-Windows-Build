@@ -109,10 +109,8 @@ function applySkinTheme(): void {
     preview.dataset.imeTheme = skin;
     preview.dataset.candidateLayout = state.candidateLayout;
     preview.dataset.imeMode = tone ? "dark" : "light";
+    preview.style.setProperty("--preview-first-candidate-size", `${state.firstCandidateSize}px`);
     preview.classList.toggle("is-dark", tone);
-    preview.querySelectorAll<HTMLElement>(".cand-num").forEach((node, index) => {
-      node.textContent = skin === "brutal" ? `[${index + 1}]` : String(index + 1);
-    });
   });
   for (const [id, selected] of [["btn-preview-light", !(previewDarkCand ?? dark)], ["btn-preview-dark", previewDarkCand ?? dark]] as const) {
     document.getElementById(id)?.classList.toggle("is-active", selected);
@@ -580,10 +578,6 @@ function render(): void {
 
   // Metrics
   document.getElementById("first-val")!.textContent = `${state.firstCandidateSize} px`;
-
-  // The candidate preview shares the active native skin and its selected light/dark variant.
-  const firstWord = document.getElementById("preview-first-word")!;
-  firstWord.style.fontSize = `${state.firstCandidateSize}px`;
 
   // Floating status bar
   const fbPunct = document.getElementById("fb-punct");

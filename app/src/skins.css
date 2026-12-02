@@ -35,6 +35,101 @@
 :root[data-local-skin] .cand-window[data-local-skin] :is(.cand-num,.cand-word) { font-family:var(--fc-font); }
 :root[data-local-skin] .cand-window[data-local-skin] :is(.cand-bottom-strip,.cand-arrows .sharp-icon),:root[data-local-skin] .cand-window[data-local-skin] .cand-pill:not(.is-selected) :is(.cand-num,.cand-word) { color:var(--fc-candidate-text); }
 :root[data-local-skin] .cand-window[data-local-skin] .cand-pill.is-selected { background:var(--ime-cand-active-bg);color:var(--ime-cand-active-text);box-shadow:none; }
+/* Imported desktop candidate styles mirror the TSF index, code and pager geometry. */
+.cand-window[data-desktop-candidates] {
+  --preview-candidate-divider: color-mix(in srgb, var(--ime-border) 45%, transparent);
+}
+.cand-window[data-desktop-candidates] .cand-top-row {
+  min-height: 28px;
+  gap: 6px;
+  padding: 0 10px;
+}
+:root[data-local-skin] .cand-window[data-desktop-candidates] .cand-top-row { border-bottom-color: var(--preview-candidate-divider); }
+.cand-window[data-desktop-candidates] .cand-mini-logo { display: none; }
+.cand-window[data-desktop-candidates] .cand-composing {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.cand-window[data-desktop-candidates] .cand-composing::before { content: "> "; white-space: pre; }
+:root[data-local-skin] .cand-window[data-desktop-candidates] .cand-caret { background: var(--fc-candidate-caret); }
+.cand-window[data-desktop-candidates]:not([data-candidate-layout="single"]) .cand-page-count {
+  display: block;
+  flex: 0 0 40px;
+  margin-inline-start: auto;
+  color: var(--ime-subtext);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+.cand-window[data-desktop-candidates] .cand-bottom-strip {
+  min-height: 36px;
+  align-items: stretch;
+  overflow: hidden;
+  background: transparent;
+}
+.cand-window[data-desktop-candidates] .cand-pill {
+  min-width: 0;
+  gap: 0;
+  padding: 0 6px;
+  font-weight: 400;
+}
+.cand-window[data-desktop-candidates] .cand-pill .cand-num {
+  flex: 0 0 16px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.cand-window[data-desktop-candidates] .cand-word {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cand-window[data-desktop-candidates] .cand-pill.is-selected .cand-word {
+  font-size: calc(16px + (clamp(16px, var(--preview-first-candidate-size, 20px), 30px) - 16px) / 2);
+  font-weight: 500;
+}
+:root[data-local-skin] .cand-window[data-desktop-candidates] .cand-pill:not(.is-selected) .cand-num {
+  color: var(--ime-subtext);
+}
+.cand-window[data-desktop-candidates] .cand-arrows {
+  position: relative;
+  flex: 0 0 44px;
+  min-width: 44px;
+  align-self: stretch;
+  gap: 0;
+  padding: 0;
+}
+.cand-window[data-desktop-candidates] .cand-arrows::before,
+.cand-window[data-desktop-candidates] .cand-arrows::after {
+  content: "";
+  position: absolute;
+  inset-block: 5px;
+  inset-inline-start: 0;
+  width: 1px;
+  background: var(--preview-candidate-divider);
+}
+.cand-window[data-desktop-candidates] .cand-arrows::after { inset-inline-start: 22px; }
+.cand-window[data-desktop-candidates] .cand-arrows .sharp-icon { width: 14px; height: 14px; margin-inline: 4px; }
+:root[data-local-skin] .cand-window[data-desktop-candidates] .cand-arrows .sharp-icon[data-icon="chevron-left"] {
+  color: color-mix(in srgb, var(--fc-candidate-text) 42%, var(--fc-candidate-background));
+}
+:root[data-local-skin] .cand-window[data-desktop-candidates][data-candidate-layout="single"] .cand-top-row {
+  border-right-color: var(--fc-candidate-caret);
+  border-bottom: 0;
+}
+.cand-window[data-desktop-candidates][data-candidate-layout="vertical"] .cand-pill {
+  min-height: 32px;
+  border-bottom-color: var(--preview-candidate-divider);
+}
+.cand-window[data-desktop-candidates][data-candidate-layout="vertical"] .cand-arrows {
+  flex-basis: auto;
+  min-height: 24px;
+  align-self: flex-end;
+}
 :root[data-local-skin] :is(.mini-pill,.mode-pill,.btn-restore,.clip-icon-btn,.fb-tool-btn,.sb-btn,.ai-secondary,.ai-primary):active:not(:disabled) { translate:var(--fc-press-offset) var(--fc-press-offset); }
 @media(max-width:860px) { .skin-local-grid { grid-template-columns:1fr; } }
 

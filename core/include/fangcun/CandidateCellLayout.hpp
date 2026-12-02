@@ -9,6 +9,35 @@
 
 namespace fangcun {
 
+inline constexpr bool usesDesktopCandidateStyle(std::string_view skinId) {
+    return skinId == "fangcun.grass-mechanical" ||
+           skinId == "fangcun.geek-mechanical" ||
+           skinId == "fangcun.frosted-glass";
+}
+
+inline constexpr float desktopFirstCandidateSize(int configuredSize) {
+    return 16.0f + static_cast<float>(std::clamp(configuredSize, 16, 30) - 16) * 0.5f;
+}
+
+inline constexpr float kDesktopCandidateIndexWidth = 16.0f;
+inline constexpr float kDesktopPagerButtonWidth = 22.0f;
+
+struct DesktopCandidateHeaderBounds {
+    float codeLeft;
+    float codeRight;
+    float pageLeft;
+    float pageRight;
+};
+
+inline DesktopCandidateHeaderBounds desktopCandidateHeaderBounds(float left, float right, bool reservePageCount) {
+    const float codeLeft = std::min(left + 10.0f, std::max(left, right));
+    const float pageRight = std::max(codeLeft, right - 10.0f);
+    const float pageWidth = reservePageCount ? std::min(40.0f, (pageRight - codeLeft) * 0.5f) : 0.0f;
+    const float pageLeft = pageRight - pageWidth;
+    const float gap = reservePageCount ? std::min(6.0f, (pageLeft - codeLeft) * 0.5f) : 0.0f;
+    return {codeLeft, pageLeft - gap, pageLeft, pageRight};
+}
+
 inline void fitHorizontalCandidateWidths(std::vector<float>& widths, float available) {
     available = std::max(available, 0.0f);
     if (widths.empty()) return;
