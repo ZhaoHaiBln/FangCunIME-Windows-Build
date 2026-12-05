@@ -6,9 +6,21 @@ on:
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      verify_final_upgrade:
+        description: Validate the two released installers together on a disposable Windows runner
+        type: boolean
+        default: false
+      installer_sha256:
+        description: SHA-256 of the 0.6.15 installer produced by build 47473930352
+        type: string
+      delivery_landing:
+        description: Verified tmpfiles landing page if Actions storage is unavailable
+        type: string
 
 jobs:
   build-windows-x64:
+    if: ${{ !inputs.verify_final_upgrade }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -84,3 +96,76 @@ jobs:
         with:
           name: fangcun-ime-windows-x64-portable
           path: dist/
+
+  verify-installed-final-upgrade:
+    if: ${{ inputs.verify_final_upgrade }}
+    permissions:
+      contents: read
+      actions: read
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch finalized 0.6.14 installer
+        uses: actions/download-artifact@v4
+        with:
+          name: FangCunIME-0.6.14-win64-setup
+          path: ${{ runner.temp }}/fangcun-final-0.6.14
+          run-id: 46922275776
+          github-token: ${{ github.token }}
+      - name: Fetch released 0.6.15 installer
+        if: ${{ !inputs.delivery_landing }}
+        uses: actions/download-artifact@v4
+        with:
+          name: FangCunIME-0.6.15-win64-setup
+          path: out
+          run-id: 47473930352
+          github-token: ${{ github.token }}
+      - name: Fetch released installer from temporary delivery
+        if: ${{ inputs.delivery_landing != '' }}
+        env:
+          DELIVERY_LANDING: ${{ inputs.delivery_landing }}
+        shell: pwsh
+        run: |
+          $uri = [Uri]$env:DELIVERY_LANDING
+          if ($uri.Scheme -cne 'https' -or $uri.Authority -cne 'tmpfiles.org' -or $uri.UserInfo -or $uri.AbsolutePath -notmatch '^/[A-Za-z0-9_-]+/fangcunime-0\.6\.15-win64-setup\.exe$') { throw 'Unexpected installer landing URL' }
+          $link = ((Invoke-WebRequest $uri).Links | Where-Object { $_.class -match '\bdownload\b' }).href
+          $direct = [Uri]$link
+          if ($direct.Scheme -cne 'https' -or $direct.Authority -cne 'tmpfiles.org' -or $direct.UserInfo -or !$direct.AbsolutePath.StartsWith('/dl/')) { throw 'Unexpected direct URL' }
+          New-Item -ItemType Directory -Force out | Out-Null
+          curl.exe --fail --silent --show-error -o out/FangCunIME-0.6.15-win64-setup.exe $direct.AbsoluteUri
+      - name: Verify installer identities
+        env:
+          EXPECTED_NEW: ${{ inputs.installer_sha256 }}
+        shell: pwsh
+        run: |
+          $old = "$env:RUNNER_TEMP/fangcun-final-0.6.14/FangCunIME-0.6.14-win64-setup.exe"
+          $new = 'out/FangCunIME-0.6.15-win64-setup.exe'
+          if ((Get-FileHash $old).Hash -ine 'aae79398038d14d58f7dfb98e257844ba830745f0849d6014609ff2bfbd34c2a') { throw 'Unexpected baseline installer' }
+          if ((Get-FileHash $new).Hash -ine $env:EXPECTED_NEW) { throw 'Unexpected new installer' }
+      - name: Install final 0.6.14 and upgrade in place to the release under test
+        id: upgrade
+        shell: pwsh
+        run: |
+          ./tests/Test-FinalUpgrade.ps1 -OldSetup "$env:RUNNER_TEMP/fangcun-final-0.6.14/FangCunIME-0.6.14-win64-setup.exe" -NewSetup (Resolve-Path out/FangCunIME-0.6.15-win64-setup.exe)
+      - name: Pair and exchange clipboard markers through the installed companion
+        if: ${{ !cancelled() && steps.upgrade.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          python -m pip install cryptography pillow zxing-cpp websocket-client
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/pairing_installed_windows.py --exe "$env:RUNNER_TEMP/FangCunUpgradeTest/FangCunIME/FangCunSettings.exe" --report "$env:RUNNER_TEMP/pairing-result.json"
+      - name: Report installed typing outcome
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          if (Test-Path "$env:RUNNER_TEMP/FangCunUpgradeTest/typing-failed") { throw 'Installed TSF typing failed. See upgrade logs.' }
