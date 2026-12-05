@@ -843,7 +843,7 @@ impl ShareManager {
             };
             let outcome = match polled {
                 Ok(()) => {
-                    self.status(&app, generation, "共享已连接，等待内容", None);
+                    self.status(&app, generation, "已连接中继，等待共享内容", None);
                     failures = 0;
                     let cursor = self.cursor(generation);
                     let owner = Arc::clone(&self);

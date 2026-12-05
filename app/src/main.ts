@@ -51,6 +51,7 @@ let sharePausing = false;
 let lastShareViewRevision = 0n;
 let shareDraftOrigin = "";
 let shareUiError: string | null = null;
+let shareReadFailed = false;
 let altvShared = false;
 
 const SCHEME_LABELS: Record<string, string> = {
@@ -1060,6 +1061,7 @@ function applyShareSnapshot(value: ShareSnapshot): void {
   const revision = BigInt(value.viewRevision);
   if (revision < lastShareViewRevision) return;
   lastShareViewRevision = revision;
+  shareReadFailed = false;
   const initial = shareState === null;
   shareState = value;
   if (initial && value.needsReset) {
@@ -1073,7 +1075,8 @@ function renderShare(): void {
   if (legacySettings) legacySettings.hidden = !!shareState?.topic.startsWith("fc2_");
   const status = document.getElementById("share-status");
   if (!status) return;
-  status.textContent = shareState?.status ?? "共享组件尚未连接";
+  status.textContent = shareReadFailed ? "暂时无法读取共享状态，正在重试…"
+    : shareState?.status ?? (nativeApp ? "正在读取共享状态…" : "共享组件尚未连接");
   shareInput("share-enabled").checked = shareState?.enabled ?? false;
   shareInput("share-auto").checked = shareState?.autoSend ?? false;
   if (shareState && !shareFormDirty) {
@@ -1221,10 +1224,26 @@ async function initClipboardShare(): Promise<void> {
     renderShare();
     return;
   }
-  try {
-    await listen<ShareSnapshot>("clipboard-share://changed", (event) => applyShareSnapshot(event.payload));
-    applyShareSnapshot(await invoke<ShareSnapshot>("clipboard_share_snapshot"));
-  } catch { shareUiError = "共享组件不可用，请在最新方寸桌面伴侣内打开"; }
-  renderShare();
+  // The WebView can load before native setup has registered the sharing state.
+  let listening = false;
+  async function connect(): Promise<void> {
+    if (!listening) {
+      try {
+        await listen<ShareSnapshot>("clipboard-share://changed", event => applyShareSnapshot(event.payload));
+        listening = true;
+      } catch { /* Read snapshots until the event subscription succeeds. */ }
+    }
+    let snapshot: ShareSnapshot | undefined;
+    try {
+      snapshot = await invoke<ShareSnapshot>("clipboard_share_snapshot");
+    } catch {
+      // A live event can supply a newer valid snapshot while the initial read fails.
+      shareReadFailed = !listening || !shareState;
+    }
+    if (snapshot) applyShareSnapshot(snapshot);
+    else renderShare();
+    if (!listening || !shareState) window.setTimeout(() => void connect(), 2500);
+  }
+  await connect();
 }
 void initClipboardShare();

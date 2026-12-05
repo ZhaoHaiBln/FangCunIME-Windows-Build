@@ -93,6 +93,9 @@ MOCK = r"""
         fixture.failures[command]--; throw 'FIXTURE_COMMAND_DENIED';
       }
       if (command === 'plugin:event|listen') {
+        if (fixture.failures[args.event] > 0) {
+          fixture.failures[args.event]--; throw 'FIXTURE_LISTEN_DENIED';
+        }
         const ids = listeners.get(args.event) || [];
         ids.push(args.handler); listeners.set(args.event, ids); return ++serial;
       }
@@ -386,6 +389,34 @@ def initial_load_rejection(browser):
         check(count(page,"hide_window")==0,"Failed load must not hide window")
 
 
+def share_recovers_after_initial_read_failure(browser):
+    with app(browser, failures={"clipboard_share_snapshot": 2}) as page:
+        tab(page, "clipboard")
+        page.locator("#clip-shared-tab").click()
+        page.evaluate("window.__fixture.emit('clipboard-share://changed', window.__fixture.share)")
+        expect(page.locator("#share-status")).to_have_text("已连接 · 示例设备")
+        expect(page.locator("#share-error")).to_be_hidden()
+        page.evaluate("""() => {
+          const f = window.__fixture;
+          f.emit('clipboard-share://changed', {...f.share, viewRevision: '5', error: '共享授权已失效'});
+          f.emit('clipboard-share://changed', {...f.share, viewRevision: '4'});
+        }""")
+        expect(page.locator("#share-error")).to_have_text("共享授权已失效")
+
+
+def share_recovers_without_events(browser):
+    with app(browser, failures={"clipboard-share://changed": 1, "clipboard_share_snapshot": 1}) as page:
+        tab(page, "clipboard")
+        page.locator("#clip-shared-tab").click()
+        expect(page.locator("#share-status")).to_have_text("已连接 · 示例设备")
+        expect(page.locator("#share-error")).to_be_hidden()
+        page.evaluate("""() => {
+          const f = window.__fixture;
+          f.emit('clipboard-share://changed', {...f.share, viewRevision: '2', status: '共享已关闭'});
+        }""")
+        expect(page.locator("#share-status")).to_have_text("共享已关闭")
+
+
 def patches_preserve_other_window_fields(browser):
     with app(browser) as page:
         page.evaluate("window.__fixture.deferSaves=true")
@@ -544,6 +575,8 @@ def main():
             ("minimal_patches_preserve_other_window_edits",patches_preserve_other_window_fields),
             ("clipboard_events_read_committed_state",clipboard_events_reload_committed_state),
             ("initial_load_failure_cannot_write_defaults",initial_load_rejection),
+            ("share_recovers_after_initial_read_failure",share_recovers_after_initial_read_failure),
+            ("share_recovers_without_events",share_recovers_without_events),
             ("press_feedback_keeps_touch_bounds",press_feedback_fixed_bounds),
             ("minimum_window_and_keyboard_focus",minimum_window_and_keyboard_focus),
             ("reduced_motion_and_standalone_preview",reduced_motion_and_preview_mode),

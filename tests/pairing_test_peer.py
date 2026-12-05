@@ -61,7 +61,7 @@ class ProtocolPeer:
             raw = response.read()
         return [json.loads(line) for line in raw.splitlines() if line] if lines else json.loads(raw)
 
-    def join(self, qr, wait):
+    def join(self, qr, wait, before_ack=None):
         assert qr["v"] == 2 and qr["server"] == ORIGIN and time.time() < qr["expires"]
         cid = qr["id"]
         thash = digest(self.token)
@@ -88,6 +88,8 @@ class ProtocolPeer:
         for field in ["room", "epoch", "topic"]:
             assert box[field] == self.manifest[field]
         self.key = unb64(box["key"])
+        if before_ack:
+            before_ack()
         self.request("pair/v2/join/" + cid + "/ack", {})
 
     def transcript(self, sender, frame):

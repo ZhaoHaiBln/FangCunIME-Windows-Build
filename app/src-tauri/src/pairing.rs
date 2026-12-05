@@ -16,6 +16,9 @@ use zeroize::Zeroize;
 
 pub const SERVER: &str = "https://clip.kivohub.site";
 const REVOKED: &str = "设备授权已失效，请重新配对";
+const INVITE_GONE: &str = "邀请已过期或取消，请重新添加设备";
+const PHONE_CONFIRMED: &str = "配对成功，手机已安全保存连接";
+const AWAITING_PHONE: &str = "电脑已授权，等待手机确认保存";
 pub fn bootstrap_digest(share: &ShareManager) -> Result<Value, String> {
     let saved = match share.legacy_pairing_snapshot()? {
         Some(legacy) => legacy,
@@ -147,7 +150,7 @@ impl PairingManager {
                 401 | 403 => REVOKED,
                 404 => "扫码配对服务尚未部署，原有共享仍可使用",
                 409 => "设备状态已变化，请刷新后重试",
-                410 => "邀请已过期或取消，请重新添加设备",
+                410 => INVITE_GONE,
                 429 => "操作过于频繁，请稍后重试",
                 _ => "配对服务暂不可用",
             }
@@ -186,7 +189,10 @@ impl PairingManager {
                     devices.push(json!({"id":m["id"],"name":m["name"],"local":m["id"]==record["identity"]["device"]["id"]}));
                 }
                 if let Some(inv) = record.get("invitation") {
-                    if inv["expires"].as_u64().unwrap_or(0) > now() && inv["done"] != true {
+                    if inv["expires"].as_u64().unwrap_or(0) > now()
+                        && inv["committed"] != true
+                        && inv["done"] != true
+                    {
                         let code = field(inv, "code")?;
                         let svg = qrcode::QrCode::new(code.as_bytes())
                             .map_err(|_| "无法生成二维码")?
@@ -300,7 +306,11 @@ impl PairingManager {
     async fn cancel(&self) -> Result<(), String> {
         if let Some(mut record) = load_record()? {
             if let Some(inv) = record.get("invitation") {
-                if inv["expires"].as_u64().unwrap_or(0) > now() && inv["committed"] != true {
+                // Closing a QR dialog must not discard the receipt for a committed phone.
+                if inv["committed"] == true {
+                    return Ok(());
+                }
+                if inv["expires"].as_u64().unwrap_or(0) > now() {
                     self.call(
                         &format!("invitations/{}/cancel", field(inv, "id")?),
                         field(&record["identity"], "token")?,
@@ -367,31 +377,48 @@ impl PairingManager {
         }
         let Some(inv) = record.get("invitation").cloned() else {
             self.status(if paired {
-                "设备已配对"
+                "设备授权列表已同步"
             } else {
                 "添加设备后，用安卓方寸扫码"
             });
             return Ok(());
         };
         if inv["done"] == true {
+            self.status(if inv["pendingManifest"] == record["manifest"] {
+                PHONE_CONFIRMED
+            } else {
+                "设备授权列表已同步"
+            });
             return Ok(());
         }
-        if inv["expires"].as_u64().unwrap_or(0) <= now() {
-            record
-                .as_object_mut()
-                .ok_or("配对资料无效")?
-                .remove("invitation");
-            save_record(&record)?;
-            self.status("二维码已过期，请重新添加设备");
-            return Ok(());
-        }
-        let status = self
+        // An admitted phone may save its configuration after the QR has expired.
+        // Only the authenticated invitation status can confirm that final step.
+        let status = match self
             .call(&format!("invitations/{}", field(&inv, "id")?), token, None)
-            .await?;
+            .await
+        {
+            Ok(status) => status,
+            Err(error) if error == INVITE_GONE => {
+                record
+                    .as_object_mut()
+                    .ok_or("配对资料无效")?
+                    .remove("invitation");
+                save_record(&record)?;
+                self.status(if inv["committed"] == true {
+                    "手机保存回执已过期，请核对设备列表"
+                } else {
+                    INVITE_GONE
+                });
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
         if status["state"] == "committed" && inv["committed"] != true {
             share.set_enabled(app, true)?;
             share.set_auto_send(app, inv["autoSend"] == true)?;
             record["invitation"]["committed"] = json!(true);
+            record["invitation"]["secret"] = Value::Null;
+            record["invitation"]["code"] = Value::Null;
             save_record(&record)?;
         }
         if status["acknowledged"] == true {
@@ -399,7 +426,11 @@ impl PairingManager {
             record["invitation"]["secret"] = Value::Null;
             record["invitation"]["code"] = Value::Null;
             save_record(&record)?;
-            self.status("配对成功，手机已安全保存连接");
+            self.status(PHONE_CONFIRMED);
+            return Ok(());
+        }
+        if status["state"] == "committed" {
+            self.status(AWAITING_PHONE);
             return Ok(());
         }
         if status["state"] == "claimed" {
@@ -435,8 +466,10 @@ impl PairingManager {
             share.install_pairing(app, &record, true)?;
             share.set_auto_send(app, inv["autoSend"] == true)?;
             record["invitation"]["committed"] = json!(true);
+            record["invitation"]["secret"] = Value::Null;
+            record["invitation"]["code"] = Value::Null;
             save_record(&record)?;
-            self.status("已验证手机，等待手机保存完成…");
+            self.status(AWAITING_PHONE);
         }
         Ok(())
     }
