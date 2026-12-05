@@ -62,7 +62,7 @@ function Test-Readback([int] $port) {
     try {
         Stop-TestCompanions
         $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $testRoot "webview-$port"
-        $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port --disable-gpu"
+        $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port --disable-gpu --force-renderer-accessibility"
         $stderr = Join-Path $testRoot "webview-$port-stderr.txt"
         $process = Start-Process $settingsExe -WorkingDirectory $installed -RedirectStandardError $stderr -PassThru
         node "$PSScriptRoot/upgrade_readback.mjs" $port | Out-Host
@@ -74,6 +74,10 @@ function Test-Readback([int] $port) {
             Get-CimInstance Win32_Process -Filter "ParentProcessId=$($process.Id)" |
                 Select-Object Name, ProcessId | Format-Table | Out-Host
             if (Test-Path $stderr) { Get-Content $stderr -Tail 15 | Out-Host }
+        }
+        if ($result -eq 77 -and !$process.HasExited) {
+            python "$PSScriptRoot/upgrade_readback_uia.py" $process.Id | Out-Host
+            $result = $LASTEXITCODE
         }
         return $result
     } catch {
@@ -151,6 +155,14 @@ if ($newRead -notin 0,77) {
     Write-Warning 'Installed-client readback failed; flag saved for the final gate after clipboard tests'
 }
 $newTyping = Test-Typing 'after'
+# A separate foreground editor receives hardware-style SendInput only. Keep
+# its receipt distinct from the explicit TSF host and component tests above.
+& "$env:SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe" -NoProfile -ExecutionPolicy Bypass -STA -File "$PSScriptRoot/Invoke-DesktopTyping.ps1" -InstallDir $installed
+$desktopTyping = $LASTEXITCODE
+Write-Host "UPGRADE_FOREGROUND_TYPING=$desktopTyping (0=OS input in stock WPF editor,1=failure,77=unavailable)"
+if ($desktopTyping -notin 0,77) {
+    Add-Content (Join-Path $testRoot 'typing-failed') "Foreground editor typing code $desktopTyping"
+}
 if ((Get-FileHash $NewSetup).Hash -ne $installerHash) { throw 'Tested setup file changed during validation' }
 Write-Host "UPGRADE_READBACK_NEW=$newRead (0=passed,77=unavailable)"
 Write-Host "UPGRADE_TYPING_NEW=$newTyping (0=Han commit with candidate window,1=observed failure,77=unavailable)"

@@ -167,6 +167,8 @@ jobs:
             if ($setup.ExitCode -ne 0) { throw "WebView2 setup returned $($setup.ExitCode)" }
           }
           Get-ChildItem "$runtime/*/msedgewebview2.exe" | ForEach-Object { Write-Host "WebView2 runtime $($_.VersionInfo.ProductVersion)" }
+      - name: Install acceptance tools for Windows UI automation and QR decoding
+        run: python -m pip install pywinauto==0.6.9 psutil pillow zxing-cpp cryptography websocket-client
       - name: Install final 0.6.14 and upgrade in place to the release under test
         id: upgrade
         shell: pwsh
@@ -176,8 +178,6 @@ jobs:
         if: ${{ !cancelled() && steps.upgrade.outcome == 'success' }}
         shell: pwsh
         run: |
-          python -m pip install cryptography pillow zxing-cpp websocket-client
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./tests/Invoke-AcceptanceDesktop.ps1 -Stage pairing
       - name: Report installed input and profile outcomes
         if: ${{ !cancelled() }}

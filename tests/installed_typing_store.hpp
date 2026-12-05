@@ -57,14 +57,16 @@ public:
     HRESULT STDMETHODCALLTYPE GetText(LONG start, LONG end, WCHAR* plain, ULONG capacity, ULONG* returned,
                                       TS_RUNINFO* runs, ULONG runCapacity, ULONG* runCount, LONG* next) override {
         if (end == -1) end = static_cast<LONG>(text_.size());
-        if (!range(start, end) || !next || !returned || !runCount) return E_INVALIDARG;
+        if (!range(start, end) || (capacity && (!plain || !returned)) || (runCapacity && (!runs || !runCount))) return E_INVALIDARG;
         ULONG size = static_cast<ULONG>(end - start);
         if (capacity) size = std::min(size, capacity);
         if (!capacity && !runCapacity) size = 0;
-        *returned = 0; *runCount = 0;
+        if (returned) *returned = 0;
+        if (runCount) *runCount = 0;
         if (size && plain && capacity) { std::copy_n(text_.data() + start, size, plain); *returned = size; }
         if (size && runs && runCapacity) { runs[0] = {size, TS_RT_PLAIN}; *runCount = 1; }
-        *next = start + static_cast<LONG>(size); return S_OK;
+        if (next) *next = start + static_cast<LONG>(size);
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE SetText(DWORD, LONG start, LONG end, const WCHAR* chars, ULONG n, TS_TEXTCHANGE* change) override {
         if (!range(start, end) || (!chars && n) || !change) return E_INVALIDARG;

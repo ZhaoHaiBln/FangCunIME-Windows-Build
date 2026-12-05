@@ -5,14 +5,12 @@ uses its shipped WebView, Rust networking, DPAPI and Win32 clipboard. The TLS na
 to this runner for the duration; only the client process trusts the short-lived test CA.
 """
 import argparse
-import base64
 import contextlib
 import datetime as dt
 import hashlib
-import io
-import itertools
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import shutil
@@ -21,19 +19,19 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
-from urllib.parse import parse_qs, urlsplit
 
-import websocket
+import psutil
 import zxingcpp
-from PIL import Image
+from PIL import ImageGrab
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
+from installed_uia import InstalledUI
+from pairing_legacy_seed import seed_bootstrap
 from pairing_fixture_relay import running_relay
-from pairing_test_peer import HOST, ORIGIN, ProtocolPeer, b64, unb64
+from pairing_test_peer import HOST, ProtocolPeer, b64, unb64
 
 
 def wait(check, description, timeout=45):
@@ -86,84 +84,59 @@ def local_origin():
         subprocess.run(["ipconfig", "/flushdns"], stdout=subprocess.DEVNULL)
 
 
-class WebView:
-    def __init__(self, url):
-        self.ws = websocket.create_connection(url, suppress_origin=True, timeout=12)
-        self.ids = itertools.count(1)
-
-    def cdp(self, method, **params):
-        seq = next(self.ids)
-        self.ws.send(json.dumps(dict(id=seq,method=method,params=params)))
-        while True:
-            result = json.loads(self.ws.recv())
-            if result.get("id") == seq:
-                if "error" in result:
-                    raise RuntimeError(method + " failed")
-                return result["result"]
-
-    def js(self, expression):
-        reply = self.cdp("Runtime.evaluate", expression=expression, awaitPromise=True, returnByValue=True)
-        if "exceptionDetails" in reply:
-            detail = reply["exceptionDetails"]
-            raise RuntimeError("WebView action failed: " + str(detail.get("exception", {}).get("description", detail["text"])))
-        return reply["result"].get("value")
-
-    def click(self, selector):
-        sel = json.dumps(selector)
-        self.js(f"(() => {{ const b = document.querySelector({sel}); if (!b || b.disabled) throw Error('control unavailable'); b.click() }})()")
-
-    def qr(self):
-        expression = """(() => {
-            const img=document.querySelector('#pairing-qr');
-            if (!img || !img.closest('dialog')?.open || !img.complete || !img.naturalWidth) return null;
-            const canvas=document.createElement('canvas');
-            canvas.width=canvas.height=img.naturalWidth*2;
-            const ctx=canvas.getContext('2d'); ctx.fillStyle='white'; ctx.fillRect(0,0,canvas.width,canvas.height);
-            ctx.drawImage(img,0,0,canvas.width,canvas.height); return canvas.toDataURL('image/png').split(',')[1]
-        })()"""
-        pixels = self.js(expression)
-        if not pixels:
-            return None
-        result = zxingcpp.read_barcode(Image.open(io.BytesIO(base64.b64decode(pixels))))
-        if result and result.text.startswith("fangcun-pair-v2:"):
-            return json.loads(unb64(result.text.partition(":")[2]))
-        return None
+def stop_installed_companions(exe):
+    # A foreground process which loaded the registered TSF may relaunch the tray between steps.
+    matching = []
+    for process in psutil.process_iter(["name"]):
+        if (process.info["name"] or "").lower() != exe.name.lower():
+            continue
+        with contextlib.suppress(psutil.NoSuchProcess):
+            if os.path.normcase(process.exe()) == os.path.normcase(str(exe)):
+                process.kill()
+                matching.append(process)
+    _, alive = psutil.wait_procs(matching, timeout=8)
+    if alive:
+        raise RuntimeError("An instance of the installed client did not stop")
+    print(f"Stopped {len(matching)} previous instance(s) of the installed client", flush=True)
 
 
-def wait_for_main(proc, port, profile):
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    observed = set()
-    def probe():
-        code = proc.poll()
-        if code is not None:
-            raise RuntimeError(f"Installed settings exited before exposing its WebView (PID {proc.pid}, exit {code}).")
-        try:
-            with opener.open(f"http://127.0.0.1:{port}/json/list", timeout=2) as res:
-                pages = json.load(res)
-        except (OSError, ValueError):
-            return None
-        for page in pages:
-            u = urlsplit(page.get("url", ""))
-            # Print origins and paths only. The auxiliary clipboard/status windows use a mode query.
-            mode = parse_qs(u.query).get("mode", ["main"])[0]
-            observed.add(f"{page.get('type')}: {u.scheme}://{u.hostname or ''}{u.path} ({mode})")
-            if (page.get("type") != "page" or mode != "main" or "webSocketDebuggerUrl" not in page
-                    or u.hostname not in ("tauri.localhost", "localhost")):
-                continue
-            view = WebView(page["webSocketDebuggerUrl"])
-            if view.js("!!window.__TAURI_INTERNALS__?.invoke && !!document.getElementById('pairing-card')"):
-                return view
-            view.ws.close()
-        return None
-    try:
-        return wait(probe, "installed main WebView", 65)
-    except (TimeoutError, RuntimeError):
-        print(f"Settings PID={proc.pid}, exit={proc.poll()}, CDP port={port}, "
-              f"profile created={profile.is_dir()}, targets={sorted(observed)}", flush=True)
-        script = Path(__file__).with_name("Get-AcceptanceWebView.ps1")
-        subprocess.run(["pwsh", "-NoProfile", "-File", str(script), "-SettingsPid", str(proc.pid),
-                        "-Port", str(port), "-Profile", str(profile)], timeout=30, check=False)
-        raise
+def rendered_qr():
+    # Decode the physical desktop image. No DOM/IPC/temporary pairing text is read.
+    image = ImageGrab.grab(all_screens=True)
+    for barcode in zxingcpp.read_barcodes(image):
+        if barcode.text.startswith("fangcun-pair-v2:"):
+            return json.loads(unb64(barcode.text.partition(":")[2]))
+    return None
+
+
+def exchange(ui, peer, passed):
+    ui.click(name_re=r"^剪贴板\s*\d*$", control_type="Button")
+    # The upgrade fixture deliberately paused capture. Resume through the user-facing control.
+    ui.click(name="已暂停", control_type="Button", timeout=15)
+    ui.find(name="监听中", control_type="Button", timeout=12)
+    ui.click(name="跨设备共享", control_type="TabItem")
+    ui.click(name="添加设备", control_type="Button")
+    qr = wait(rendered_qr, "visible QR in the installed settings window", 45)
+    passed("QR decoded optically from actual Windows desktop screenshot")
+    peer.join(qr, wait)
+    ui.find(name_re="配对成功.*手机已安全保存连接", timeout=35)
+    ui.click(name="关闭", control_type="Button")
+    ui.find(name="CI simulated phone", timeout=20)
+    passed("scanned claim, signed membership, shared group key and listed peer")
+    win = "FC-WIN-" + secrets.token_hex(8)
+    phone = "FC-PEER-" + secrets.token_hex(8)
+    # The product's checked-by-default option automatically sends new clipboard text.
+    subprocess.run(["powershell", "-NoProfile", "-Command", f"Set-Clipboard -Value '{win}'"], check=True)
+    wait(lambda: peer.received_marker(win), "automatic Windows system clipboard to peer", 60)
+    passed("Windows system clipboard automatically delivered exact signed/decrypted marker to peer")
+    peer.send(phone)
+    ui.click(name="复制共享内容：" + phone, control_type="Button", timeout=60)
+    def pasted():
+        read = subprocess.run(["powershell", "-NoProfile", "-Command",
+                               "[Console]::Write((Get-Clipboard -Raw))"], capture_output=True, check=True)
+        return read.stdout.decode() == phone
+    wait(pasted, "peer to Windows system clipboard, exact marker", 20)
+    passed("peer to Windows shared inbox and system clipboard after copy, exact marker")
 
 
 def main():
@@ -194,68 +167,40 @@ def main():
             stack.enter_context(running_relay(cert, key, bootstrap))
             assert peer.request("pair/v2/health", auth=False) == {"v": 2}
             passed("disposable loopback pairing gateway reached over verified TLS")
-            with socket.socket() as s:
-                s.bind(("127.0.0.1",0))
-                port = s.getsockname()[1]
             env = {k:v for k,v in os.environ.items() if k.lower() not in ("https_proxy","http_proxy","all_proxy","ssl_cert_dir")}
             env.update(NO_PROXY="*", SSL_CERT_FILE=str(ca), WEBVIEW2_USER_DATA_FOLDER=str(temp/"webview"),
-                       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-address=127.0.0.1 --remote-debugging-port={port} --disable-gpu --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows")
-            # Start the installed EXE, retaining the disposable upgraded profile.
-            proc = subprocess.Popen([str(exe)],cwd=exe.parent,env=env)
-            def stop():
+                       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--force-renderer-accessibility --disable-gpu")
+            stop_installed_companions(exe)
+            seed_bootstrap(Path(os.environ["LOCALAPPDATA"]) / "FangCunIME", bootstrap)
+            stack.callback(stop_installed_companions, exe)
+            for attempt in range(3):
+                proc = subprocess.Popen([str(exe)], cwd=exe.parent, env=env)
+                time.sleep(.7)
                 if proc.poll() is None:
-                    subprocess.run(["taskkill","/PID",str(proc.pid),"/T","/F"],stdout=subprocess.DEVNULL,check=False)
-                    proc.wait(timeout=10)
-            stack.callback(stop)
-            view = wait_for_main(proc, port, temp/"webview")
-            stack.callback(view.ws.close)
-            wait(lambda: view.js("typeof document.querySelector('#pairing-add')?.onclick === 'function'"), "initialized pairing UI")
-            passed("installed settings WebView and pairing UI ready")
-            # TSF asks for a tray companion even when settings already owns the shared store.
-            # The duplicate must terminate and leave QR issuance working in this same WebView.
-            duplicate = subprocess.Popen([str(exe), "--tray"], cwd=exe.parent, env=env)
-            try:
-                duplicate_exit = duplicate.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                duplicate.kill()
-                duplicate.wait(timeout=10)
-                raise AssertionError("Second installed --tray process did not exit")
-            assert duplicate_exit == 0 and proc.poll() is None, "Primary/duplicate ownership lost"
+                    break
+                if proc.returncode != 0 or attempt == 2:
+                    raise RuntimeError(f"Installed settings did not stay open, exit {proc.returncode}")
+                stop_installed_companions(exe)
+            ui = InstalledUI(proc.pid, timeout=25)
+            passed("installed settings window opened on the Windows interactive desktop")
+            with subprocess.Popen([str(exe), "--tray"], cwd=exe.parent, env=env) as duplicate:
+                try:
+                    code = duplicate.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    duplicate.kill()
+                    raise AssertionError("Second installed --tray process did not exit")
+            assert code == 0 and proc.poll() is None, "Primary/duplicate ownership lost"
             passed("duplicate tray launch exited and original process remained running")
-            view.click('[data-tab="clipboard"]')
-            view.click("#clip-shared-tab")
-            # Set only test connection data via exactly the same native settings IPC used by Save.
-            draft = dict(server=ORIGIN,topic="ci-legacy",senderName="CI Windows",token=bootstrap,key=b64(secrets.token_bytes(32)))
-            assert view.js("window.__TAURI_INTERNALS__.invoke('clipboard_share_save',{draft:"+json.dumps(draft)+"}).then(x=>x.tokenSaved && x.keySaved)")
-            wait(lambda: view.js("!!document.querySelector('#pairing-add')?.offsetWidth"),"visible Add Device control")
-            view.js("document.querySelector('#pairing-auto-send').checked=false")
-            view.click("#pairing-add")
             try:
-                qr = wait(view.qr,"QR image rendered from installed settings",35)
-            except TimeoutError:
-                print("Pairing status:", view.js("document.querySelector('#pairing-status').textContent"), flush=True)
+                exchange(ui, peer, passed)
+            except Exception:
+                # Only fixed status/error labels from this disposable UI may be reported.
+                for label in ("pairing-status", "pairing-remaining", "share-status", "share-error"):
+                    with contextlib.suppress(Exception):
+                        status = ui.find(auto_id=label, timeout=.6).window_text()
+                        if 0 < len(status) <= 120 and not re.search(r"[A-Za-z0-9_-]{24,}", status):
+                            print(f"{label}: {status}", flush=True)
                 raise
-            passed("QR decoded from rendered WebView image")
-            peer.join(qr, wait)
-            wait(lambda: view.js("document.querySelector('#pairing-devices').innerText.includes('CI simulated phone') && document.querySelector('#pairing-qr').hidden && !document.querySelector('#pairing-code').value"), "acknowledged pairing and two-device list")
-            passed("scanned claim, signed membership, exchanged group key and listed peer")
-            view.click("#pairing-close")
-            win = "FC-WIN-"+secrets.token_hex(8)
-            phone = "FC-PEER-"+secrets.token_hex(8)
-            subprocess.run(["powershell","-NoProfile","-Command",f"Set-Clipboard -Value '{win}'"],check=True)
-            wait(lambda: view.js("!document.getElementById('share-send-current').disabled"),"active send button")
-            view.click("#share-send-current")
-            wait(lambda: peer.received_marker(win),"Windows clipboard to peer, exact decrypted marker")
-            passed("Windows system clipboard to peer, exact signed/decrypted marker")
-            peer.send(phone)
-            selector = "#share-list button[title='"+phone+"']"
-            wait(lambda: view.js("!!document.querySelector("+json.dumps(selector)+")"),"inbound marker in shared list")
-            view.click(selector)
-            def received_clipboard():
-                read = subprocess.run(["powershell","-NoProfile","-Command","[Console]::Write((Get-Clipboard -Raw))"],capture_output=True,check=True)
-                return read.stdout.decode() == phone
-            wait(received_clipboard,"peer to Windows system clipboard, exact marker")
-            passed("peer to Windows shared inbox and system clipboard, exact marker")
     finally:
         shutil.rmtree(temp,ignore_errors=True)
 
