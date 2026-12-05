@@ -1,5 +1,5 @@
 #define MyAppName "方寸输入法"
-#define MyAppVersion "0.6.14"
+#define MyAppVersion "0.6.15"
 #define MyAppPublisher "FangCunIME"
 #define MyAppURL "https://github.com/ZhaoHaiBln/FangCunIME-Windows-Build"
 #ifndef MySourceDir
@@ -40,6 +40,8 @@ Source: "{#MySourceDir}\assets\pinyin-v1.json"; DestDir: "{app}\assets"; Flags: 
 Source: "{#MySourceDir}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#MySourceDir}\rime-ice-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourcePath}\..\licenses\skin-pack\*"; DestDir: "{app}\licenses\skin-pack"; Flags: ignoreversion
+Source: "{#SourcePath}\..\licenses\pairing\*"; DestDir: "{app}\licenses\pairing"; Flags: ignoreversion
+Source: "{#SourcePath}\..\licenses\single-instance\*"; DestDir: "{app}\licenses\single-instance"; Flags: ignoreversion
 Source: "{#SourcePath}\..\licenses\rusqlite-LICENSE"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "{#SourcePath}\skins\*"; DestDir: "{app}\Skins"; Flags: ignoreversion
 

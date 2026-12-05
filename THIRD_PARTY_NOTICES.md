@@ -21,3 +21,13 @@ Windows 伴侣使用以下 Rust 组件读取 ZIP、校验 CRC、解压 PNG 并�
 ## 个人词典
 
 Windows 伴侣使用 rusqlite 0.32 和 libsqlite3-sys 0.30 访问现有个人词典数据库。这两个组件使用 MIT 许可，随附 [许可文本](licenses/rusqlite-LICENSE)。随库编译的 SQLite 属于 [公有领域](https://sqlite.org/copyright.html)。
+
+## 剪贴板扫码配对 v2
+
+- qrcode 0.14.1（https://github.com/kennytm/qrcode-rust），二维码 SVG 编码，MIT / Apache-2.0。
+- RustCrypto p256 0.13.2、hmac 0.12.1（https://github.com/RustCrypto），P-256 ECDH/ES256 与握手 HMAC，MIT / Apache-2.0。共享协议沿用 AES-GCM、SHA-2、rand、base64、serde_json、zeroize 等依赖，完整锁定版本见 `app/src-tauri/Cargo.lock` 和 `shared/pairing-core/Cargo.lock`。
+- 新增组件许可原文位于 `licenses/pairing/`，与现有 `licenses/` 一起进入 Windows 分发包。协议实现为方寸源码；不把 JOSE 组合称为端到端协议审计认证。
+
+## 单实例窗口管理
+
+`tauri-plugin-single-instance` 2.5.5（https://github.com/tauri-apps/plugins-workspace）用于将重复启动转交已有 Windows 伴侣窗口，MIT / Apache-2.0 双许可；随包附 [MIT](licenses/single-instance/LICENSE_MIT) 和 [Apache-2.0](licenses/single-instance/LICENSE_APACHE-2.0) 文本。

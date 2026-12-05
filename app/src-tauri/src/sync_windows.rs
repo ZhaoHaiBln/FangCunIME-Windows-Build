@@ -9,7 +9,7 @@ pub struct ClipboardSnapshot {
 }
 
 pub fn is_pairing_material(text: &str) -> bool {
-    text.contains("fangcun-clip-v1:")
+    text.contains("fangcun-clip-v1:") || text.contains("fangcun-pair-v2:")
 }
 
 #[cfg(target_os = "windows")]

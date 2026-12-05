@@ -396,6 +396,31 @@
               </div>
             </div>
             <div id="clip-share-panel" class="share-panel" hidden>
+              <section id="pairing-card" class="section-card">
+                <div class="setting-row"><div><span class="setting-label">已配对设备</span><p id="pairing-status" class="muted-sub">用安卓方寸扫码，连接你的电脑</p></div><button id="pairing-add" class="mini-pill" type="button">添加设备</button></div>
+                <div id="pairing-devices" aria-live="polite"></div>
+                <button id="pairing-mode" class="mini-pill" type="button" hidden>切换到旧版连接（v1）</button>
+                <button id="pairing-bootstrap" class="mini-pill" type="button">导出配对引导摘要</button>
+                <label class="setting-row"><span>配对后同步新复制内容</span><input id="pairing-auto-send" type="checkbox" class="ui-switch" checked /></label>
+              </section>
+              <dialog id="pairing-dialog" class="pairing-dialog" aria-labelledby="pairing-title">
+                <h2 id="pairing-title">连接你的手机</h2>
+                <p>打开安卓方寸 → 剪贴板共享 → 扫码配对</p>
+                <img id="pairing-qr" width="280" height="280" alt="一次性设备配对二维码" />
+                <p id="pairing-remaining" aria-live="polite"></p>
+                <details><summary>无法扫码？使用临时配对码</summary><textarea id="pairing-code" readonly spellcheck="false" aria-label="临时配对码"></textarea><button id="pairing-copy" class="mini-pill" type="button">复制临时配对码</button></details>
+                <button id="pairing-close" class="mini-pill" type="button">关闭</button>
+              </dialog>
+              <dialog id="pairing-bootstrap-dialog" class="pairing-dialog" aria-labelledby="pairing-bootstrap-title">
+                <h2 id="pairing-bootstrap-title">配对引导摘要</h2>
+                <p>由本机已保存的旧版令牌计算，仅显示摘要。交给服务管理员登记后，再点击“添加设备”。</p>
+                <label for="pairing-bootstrap-value">服务器登记值 · Base64URL（43 字符，无填充）</label>
+                <textarea id="pairing-bootstrap-value" readonly spellcheck="false" rows="2"></textarea>
+                <details><summary>兼容转换 · SHA-256 hex（64 字符）</summary><textarea id="pairing-bootstrap-hex" readonly spellcheck="false" rows="2" aria-label="SHA-256 hex 摘要"></textarea></details>
+                <p id="pairing-bootstrap-message" aria-live="polite">不包含令牌原文；此摘要不能替代登录凭据。</p>
+                <button id="pairing-bootstrap-copy" class="mini-pill" type="button">复制服务器登记值</button>
+                <button id="pairing-bootstrap-close" class="mini-pill" type="button">关闭</button>
+              </dialog>
               <div class="settings-list-card">
                 <label class="setting-row">
                   <div><span class="setting-label">跨设备共享</span><p id="share-status" class="muted-sub">共享已关闭</p></div>
@@ -414,7 +439,7 @@
               </div>
               <div id="share-list" class="clip-cards-list share-list"></div>
               <details id="share-settings" class="section-card share-settings">
-                <summary>连接与配对设置</summary>
+                <summary>旧版连接设置（兼容）</summary>
                 <p class="muted-sub">首台生成密钥并复制配对资料，另一台导入；两端各填本机 Token 并保存，再手动开启共享。自动发送单独开启。</p>
                 <div class="share-fields">
                   <label>中转服务<input id="share-server" type="url" maxlength="2048" placeholder="https://clip.kivohub.site" spellcheck="false" autocomplete="off" /></label>
@@ -497,7 +522,7 @@
             <div class="settings-list-card">
               <div class="setting-row">
                 <span class="setting-label">当前版本</span>
-                <span class="setting-value-tag">v0.6.14 (Windows x64 · TSF + Tauri v2)</span>
+                <span class="setting-value-tag">v0.6.15 (Windows x64 · TSF + Tauri v2)</span>
               </div>
               <div class="setting-row">
                 <span class="setting-label">核心特性</span>

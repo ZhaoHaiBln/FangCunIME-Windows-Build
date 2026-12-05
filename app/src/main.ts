@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { initPairing } from "./pairing";
 
 export interface AppSettings {
   scheme: string;
@@ -1029,6 +1030,7 @@ async function init(): Promise<void> {
   renderFloatingStatusBar();
 }
 
+if (appMode === "main") initPairing();
 void init();
 
 function selectAltVView(shared: boolean): void {
@@ -1060,13 +1062,15 @@ function applyShareSnapshot(value: ShareSnapshot): void {
   lastShareViewRevision = revision;
   const initial = shareState === null;
   shareState = value;
-  if (initial && (!value.keySaved || !value.tokenSaved || value.needsReset)) {
+  if (initial && value.needsReset) {
     (document.getElementById("share-settings") as HTMLDetailsElement).open = true;
   }
   renderShare();
   renderClipboard();
 }
 function renderShare(): void {
+  const legacySettings = document.getElementById("share-settings");
+  if (legacySettings) legacySettings.hidden = !!shareState?.topic.startsWith("fc2_");
   const status = document.getElementById("share-status");
   if (!status) return;
   status.textContent = shareState?.status ?? "共享组件尚未连接";

@@ -3,6 +3,7 @@ mod ai_commands;
 mod builtin_skin_edits;
 mod clipboard;
 mod clipboard_history;
+mod companion_startup;
 mod personal_dict;
 mod settings;
 mod settings_io;
@@ -13,6 +14,7 @@ mod sync_manager;
 mod sync_protocol;
 mod sync_transport;
 mod sync_windows;
+mod pairing;
 
 use arboard::Clipboard;
 use clipboard::{ClipboardItem, ClipboardState};
@@ -28,6 +30,35 @@ use tauri::{
 struct AppState {
     clipboard: Arc<Mutex<ClipboardState>>,
     share: Arc<ShareManager>,
+}
+
+#[tauri::command]
+async fn pairing_bootstrap_digest(sharing: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    pairing::bootstrap_digest(&sharing.share)
+}
+#[tauri::command]
+async fn pairing_copy_bootstrap_digest(sharing: State<'_, AppState>) -> Result<(), String> {
+    let digest = pairing::bootstrap_digest(&sharing.share)?;
+    let text = digest["base64url"].as_str().ok_or("摘要不可用")?;
+    sync_windows::write_excluded(text).map_err(str::to_string)?;
+    if let Ok(mut clipboard) = sharing.clipboard.lock() { clipboard.last_seen_text = text.to_string(); }
+    Ok(())
+}
+#[tauri::command]
+async fn pairing_snapshot(state: State<'_, Arc<pairing::PairingManager>>) -> Result<serde_json::Value, String> {
+    state.snapshot()
+}
+#[tauri::command]
+async fn pairing_copy_code(state: State<'_, Arc<pairing::PairingManager>>, sharing: State<'_, AppState>) -> Result<(), String> {
+    let snapshot = state.snapshot()?;
+    let code = snapshot["invitation"]["code"].as_str().ok_or("二维码已过期，请重新生成")?;
+    sync_windows::write_excluded(code).map_err(str::to_string)?;
+    if let Ok(mut clipboard) = sharing.clipboard.lock() { clipboard.last_seen_text = code.to_string(); }
+    Ok(())
+}
+#[tauri::command]
+async fn pairing_action(app: AppHandle, state: State<'_, Arc<pairing::PairingManager>>, sharing: State<'_, AppState>, action: String, device_id: Option<String>, auto_send: Option<bool>) -> Result<serde_json::Value, String> {
+    state.action(&app, &sharing.share, &action, device_id.as_deref(), auto_send.unwrap_or(false)).await
 }
 
 #[tauri::command]
@@ -660,16 +691,20 @@ fn start_hotkey_listener(_app: AppHandle) {}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let clipboard_state = Arc::new(Mutex::new(ClipboardState::load()));
-    let watcher_state = Arc::clone(&clipboard_state);
-    let share = ShareManager::load();
-    let share_watcher = Arc::clone(&share);
     let start_in_tray = std::env::args().any(|a| a == "--tray");
     let start_in_clipboard = std::env::args().any(|a| a == "--clipboard");
     let skin_library = Arc::new(skin_library::SkinLibrary::new(settings::data_dir()));
     let skin_resources = Arc::clone(&skin_library);
 
     tauri::Builder::default()
+        // Register first: a duplicate launch must exit before setup opens shared stores.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            match companion_startup::launch_target(&args) {
+                companion_startup::LaunchTarget::Settings => show_main_window(app),
+                companion_startup::LaunchTarget::Clipboard => toggle_clipboard_window(app),
+                companion_startup::LaunchTarget::Tray => {}
+            }
+        }))
         .manage(skin_library)
         .register_asynchronous_uri_scheme_protocol("fcskin", move |_context, request, responder| {
             let library = Arc::clone(&skin_resources);
@@ -699,19 +734,24 @@ pub fn run() {
                 }
             });
         })
-        .manage(Arc::new(ai::AiManager::new(settings::data_dir())))
-        .manage(AppState {
-            clipboard: clipboard_state,
-            share,
-        })
         .setup(move |app| {
+            let clipboard_state = Arc::new(Mutex::new(ClipboardState::load()));
+            let share = ShareManager::load();
+            let pairing_manager = pairing::PairingManager::new();
+            app.manage(Arc::new(ai::AiManager::new(settings::data_dir())));
+            app.manage(AppState {
+                clipboard: Arc::clone(&clipboard_state),
+                share: Arc::clone(&share),
+            });
+            app.manage(Arc::clone(&pairing_manager));
             apply_window_appearance(app.handle(), &settings::load_from_disk());
             clipboard::start_watcher(
                 app.handle().clone(),
-                watcher_state,
-                Arc::clone(&share_watcher),
+                clipboard_state,
+                Arc::clone(&share),
             );
-            share_watcher.resume(app.handle());
+            share.resume(app.handle());
+            pairing_manager.start(app.handle().clone(), Arc::clone(&share));
             start_hotkey_listener(app.handle().clone());
 
             if start_in_clipboard {
@@ -830,6 +870,11 @@ pub fn run() {
             set_clipboard_enabled,
             set_english_mode,
             clipboard_share_snapshot,
+            pairing_snapshot,
+            pairing_bootstrap_digest,
+            pairing_copy_bootstrap_digest,
+            pairing_copy_code,
+            pairing_action,
             clipboard_share_save,
             clipboard_share_enabled,
             clipboard_share_auto_send,

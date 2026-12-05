@@ -7,7 +7,6 @@ use crate::sync_transport::{
     CancelToken, NtfyClient, NtfyError, NtfyMessage, MAX_POLL_BYTES, MAX_POLL_MESSAGES,
 };
 use crate::sync_windows;
-use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -157,28 +156,88 @@ struct Inner {
 
 pub struct ShareManager {
     path: PathBuf,
-    // Keep an exclusive per-user file lock for the process lifetime. Other companion instances
-    // may still serve local UI, but cannot race the durable cursor or secret store.
+    // Keep the store lock even with single-instance UI: legacy executables must not race
+    // the durable cursor or secret store while an installation is being upgraded.
     owner: Option<File>,
+    owner_error: Option<&'static str>,
     inner: Mutex<Inner>,
 }
 
 impl ShareManager {
+    /// Only returned to the DPAPI-protected pairing store, never to the WebView.
+    pub fn legacy_pairing_snapshot(&self) -> Result<Option<serde_json::Value>, String> {
+        let guard = self.inner.lock().map_err(|_| "共享状态不可用")?;
+        self.writable(&guard)?;
+        if guard.stored.topic.starts_with("fc2_") { return Ok(None); }
+        Ok(Some(serde_json::json!({"server":guard.stored.server,"topic":guard.stored.topic,
+            "name":guard.stored.sender_name,"token":guard.stored.token,"key":guard.stored.key})))
+    }
+
+    pub fn restore_legacy_pairing(self: &Arc<Self>, app: &AppHandle, legacy: Option<&serde_json::Value>) -> Result<(), String> {
+        let mut guard = self.inner.lock().map_err(|_| "共享状态不可用")?;
+        self.writable(&guard)?;
+        let mut next = guard.stored.clone();
+        if next.topic.starts_with("fc2_") {
+            let value = legacy.cloned().unwrap_or_else(|| serde_json::json!({"server":crate::pairing::SERVER,
+                "topic":"fangcun-clipboard","name":next.sender_name,"token":"","key":""}));
+            use fangcun_pairing_core::field;
+            let endpoint = Endpoint::new(field(&value,"server")?, field(&value,"topic")?).map_err(safe_protocol)?;
+            if endpoint.topic.starts_with("fc2_") { return Err("旧版连接资料无效".into()); }
+            next.server = endpoint.server; next.topic = endpoint.topic;
+            next.sender_name = field(&value,"name")?.into();
+            next.token = field(&value,"token")?.into(); next.key = field(&value,"key")?.into();
+            validate_token(&next.token, false)?;
+            if !next.key.is_empty() { SharedKey::parse(&next.key).map_err(safe_protocol)?; }
+            next.receive = ReceiveState::default(); next.gap = false;
+        }
+        next.enabled = false; next.auto_send = false;
+        stop(&mut guard); write_store(&self.path, &next)?; guard.stored = next;
+        guard.error = None; guard.status = "已切换旧版连接，请确认设置后开启共享".into();
+        drop(guard); self.emit(app); Ok(())
+    }
+
+    pub fn pairing_bootstrap_token(&self) -> Result<String, String> {
+        let guard = self.inner.lock().map_err(|_| "共享状态不可用")?;
+        self.writable(&guard)?;
+        if guard.stored.server != crate::pairing::SERVER || guard.stored.token.is_empty() || guard.stored.topic.starts_with("fc2_") {
+            return Err("请先由服务管理员授权这台电脑作为首台设备".into());
+        }
+        Ok(guard.stored.token.clone())
+    }
+
+    pub fn install_pairing(self: &Arc<Self>, app: &AppHandle, record: &serde_json::Value, newly_paired: bool) -> Result<(), String> {
+        use fangcun_pairing_core::{field, key_box};
+        let box_value = key_box(record)?;
+        let token = field(&record["identity"], "token")?;
+        let key = field(&box_value, "key")?;
+        let topic = field(&box_value, "topic")?;
+        let (was_enabled, name, unchanged) = {
+            let guard = self.inner.lock().map_err(|_| "共享状态不可用")?;
+            self.writable(&guard)?;
+            (guard.stored.enabled, guard.stored.sender_name.clone(),
+             guard.stored.server == crate::pairing::SERVER && guard.stored.topic == topic && guard.stored.token == token && guard.stored.key == key)
+        };
+        if unchanged { return Ok(()); }
+        self.save(app, ShareDraft { server: crate::pairing::SERVER.into(), topic: topic.into(), sender_name: name, token: Some(token.into()), key: Some(key.into()) })?;
+        self.set_enabled(app, was_enabled || newly_paired)?;
+        Ok(())
+    }
+
+    pub fn revoke_pairing(self: &Arc<Self>, app: &AppHandle) -> Result<(), String> {
+        self.set_enabled(app, false)?;
+        let mut guard = self.inner.lock().map_err(|_| "共享状态不可用")?;
+        let mut next = guard.stored.clone();
+        if next.topic.starts_with("fc2_") { next.token.clear(); next.key.clear(); next.auto_send = false; write_store(&self.path, &next)?; guard.stored = next; }
+        Ok(())
+    }
+
     pub fn load() -> Arc<Self> {
         let directory = data_dir();
         let path = directory.join("clipboard-share-v1.bin");
-        let owner = fs::create_dir_all(&directory)
-            .ok()
-            .and_then(|_| {
-                OpenOptions::new()
-                    .read(true)
-                    .write(true)
-                    .create(true)
-                    .truncate(false)
-                    .open(directory.join("clipboard-share-v1.lock"))
-                    .ok()
-            })
-            .and_then(|file| file.try_lock_exclusive().ok().map(|_| file));
+        let (owner, owner_error) = match crate::companion_startup::acquire_share_owner(&directory) {
+            Ok(file) => (Some(file), None),
+            Err(message) => (None, Some(message)),
+        };
         let mut error = None;
         let mut load_failed = false;
         let stored = match read_store(&path) {
@@ -221,8 +280,8 @@ impl ShareManager {
                 })
             }
         };
-        if owner.is_none() {
-            error = Some("另一个方寸窗口正在管理共享，或共享目录不可写".into());
+        if let Some(message) = owner_error {
+            error = Some(message.into());
         }
         let mut stored = stored;
         if load_failed || owner.is_none() {
@@ -231,6 +290,7 @@ impl ShareManager {
         Arc::new(Self {
             path,
             owner,
+            owner_error,
             inner: Mutex::new(Inner {
                 stored,
                 generation: 0,
@@ -256,7 +316,7 @@ impl ShareManager {
 
     fn writable(&self, inner: &Inner) -> Result<(), String> {
         if self.owner.is_none() {
-            return Err("共享由另一个方寸窗口管理，或目录不可写".into());
+            return Err(self.owner_error.unwrap_or(crate::companion_startup::OWNER_LOCK).into());
         }
         if inner.load_failed {
             return Err("本机共享资料无法读取，请先重置共享配置".into());
@@ -441,7 +501,7 @@ impl ShareManager {
 
     pub fn reset(self: &Arc<Self>, app: &AppHandle) -> Result<ShareSnapshot, String> {
         if self.owner.is_none() {
-            return Err("共享由另一个方寸窗口管理".into());
+            return Err(self.owner_error.unwrap_or(crate::companion_startup::OWNER_LOCK).into());
         }
         let mut guard = self.inner.lock().map_err(|_| "共享状态不可用")?;
         stop(&mut guard);
@@ -1179,6 +1239,7 @@ mod tests {
         let manager = ShareManager {
             path: path.clone(),
             owner: Some(file),
+            owner_error: None,
             inner: Mutex::new(Inner {
                 stored,
                 generation: 8,

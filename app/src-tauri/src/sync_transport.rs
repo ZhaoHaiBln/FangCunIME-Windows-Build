@@ -103,6 +103,7 @@ pub struct NtfyClient {
     client: Client,
     endpoint: Endpoint,
     authorization: HeaderValue,
+    pairing: Option<serde_json::Value>,
 }
 impl NtfyClient {
     pub fn new(server: &str, topic: &str, token: &str) -> Result<Self> {
@@ -124,11 +125,13 @@ impl NtfyClient {
             client,
             endpoint,
             authorization,
+            pairing: crate::pairing::wire_record(server, topic).map_err(|_| NtfyError::Configuration)?,
         })
     }
     pub async fn publish(&self, frame: &Frame, cancel: &CancelToken) -> Result<()> {
-        let json = frame.to_json().map_err(|_| NtfyError::Configuration)?;
-        if json.len() > MAX_FRAME_BYTES {
+        let mut json = frame.to_json().map_err(|_| NtfyError::Configuration)?;
+        if let Some(record) = &self.pairing { json = fangcun_pairing_core::encode_frame(record, &json).map_err(|_| NtfyError::Configuration)?; }
+        if json.len() > if self.pairing.is_some() { 4096 } else { MAX_FRAME_BYTES } {
             return Err(NtfyError::Configuration);
         }
         let response = self
@@ -218,7 +221,7 @@ impl NtfyClient {
                 if messages.len() >= max_messages {
                     return Err(NtfyError::Truncated);
                 }
-                messages.push(message);
+                messages.push(self.decode_message(message)?);
             }
         }
         Ok(PollBatch {
@@ -267,7 +270,7 @@ impl NtfyClient {
                             return Err(NtfyError::Cancelled);
                         }
                         if let Some(message) = parse_message(&event)? {
-                            on_message(message)?;
+                            on_message(self.decode_message(message)?)?;
                         }
                     }
                 }
@@ -278,13 +281,20 @@ impl NtfyClient {
                             return Err(NtfyError::Cancelled);
                         }
                         if let Some(message) = parse_message(&event)? {
-                            on_message(message)?;
+                            on_message(self.decode_message(message)?)?;
                         }
                     }
                     return Ok(());
                 }
             }
         }
+    }
+    fn decode_message(&self, mut message: NtfyMessage) -> Result<NtfyMessage> {
+        if let Some(record) = &self.pairing {
+            if message.message.len() > 4096 { return Err(NtfyError::InvalidResponse); }
+            message.message = fangcun_pairing_core::decode_frame(record, &message.message).map_err(|_| NtfyError::InvalidResponse)?;
+        }
+        Ok(message)
     }
     fn url(&self, suffix: Option<&str>, since: Option<&str>) -> Result<reqwest::Url> {
         if since.is_some_and(|id| !valid_event_id(id)) {

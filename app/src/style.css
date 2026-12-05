@@ -1632,3 +1632,15 @@ button:disabled, button[aria-disabled="true"], input:disabled, select:disabled, 
     scroll-behavior: auto !important;
   }
 }
+
+.pairing-dialog { margin: auto; width: min(440px, calc(100vw - 40px)); max-height: calc(100dvh - 40px); overflow-y: auto; border: 1px solid var(--border, #d4d8e0); border-radius: 24px; padding: 28px; background: var(--surface-elevated, #fff); color: var(--text, #20232c); text-align: center; box-shadow: var(--shadow-float); }
+.pairing-dialog::backdrop { background: rgb(10 15 25 / 45%); backdrop-filter: blur(5px); }
+.pairing-dialog h2 { font-size: 22px; margin-bottom: 8px; }
+.pairing-dialog p { margin-bottom: 16px; color: var(--text-secondary); }
+.pairing-dialog summary { cursor: pointer; padding: 10px 0; }
+.pairing-dialog img { max-width: 100%; background: white; border-radius: 12px; padding: 12px; box-sizing: border-box; }
+.pairing-dialog textarea { width: 100%; box-sizing: border-box; margin: 12px 0; padding: 12px; min-height: 80px; font: 12px var(--font-mono); color: var(--text); background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 10px; user-select: text; }
+.pairing-dialog .mini-pill { min-height: 44px; border-radius: 10px; padding: 8px 18px; font-size: 14px; }
+.pairing-dialog > button { margin-top: 20px; width: 100%; }
+.pairing-device { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; }
+.pairing-device span { overflow-wrap: anywhere; }

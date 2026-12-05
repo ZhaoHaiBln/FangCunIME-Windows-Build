@@ -2,11 +2,12 @@ name: FangCun IME Windows Direct Build
 
 "on":
   push:
-    branches: [ codex/windows-desktop-skin-0.6.13 ]
+    branches: [ codex/final-windows-pairing-0.6.15 ]
     paths:
       - .github/workflows/build-direct.yml
       - tsf/**
       - core/**
+      - shared/pairing-core/**
       - tests/**
       - app/**
       - installer/**
@@ -59,6 +60,8 @@ jobs:
         shell: pwsh
         working-directory: app/src-tauri
         run: |
+          cargo test --release --lib companion_startup::tests -- --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --release --lib approved_original_packs_import_select_reload_delete_preserve_preferences -- --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -103,7 +106,7 @@ jobs:
       - name: Verify installer icon resources
         shell: pwsh
         run: |
-          python installer/verify-brand-resources.py --ico tsf/res/fangcun.ico --setup out/FangCunIME-0.6.14-win64-setup.exe
+          python installer/verify-brand-resources.py --ico tsf/res/fangcun.ico --setup out/FangCunIME-0.6.15-win64-setup.exe
 
       - name: Verify original skin packages included in the installer
         shell: pwsh
@@ -116,10 +119,11 @@ jobs:
           }
 
       - name: Preserve validated installer
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: FangCunIME-0.6.14-win64-setup
-          path: out/FangCunIME-0.6.14-win64-setup.exe
+          name: FangCunIME-0.6.15-win64-setup
+          path: out/FangCunIME-0.6.15-win64-setup.exe
           if-no-files-found: error
           retention-days: 30
 
@@ -127,7 +131,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $packageName = "FangCunIME-0.6.14-win64-setup.exe"
+          $packageName = "FangCunIME-0.6.15-win64-setup.exe"
           $packageFile = Join-Path $PWD "out/$packageName"
           if (-not (Test-Path -LiteralPath $packageFile -PathType Leaf)) {
             throw "Expected setup EXE does not exist"
