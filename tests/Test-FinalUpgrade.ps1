@@ -23,9 +23,15 @@ New-Item -ItemType Directory -Path $testRoot | Out-Null
 
 function Install-Setup([string] $file, [string] $version) {
     $log = Join-Path $testRoot "inno-$version.log"
-    $process = Start-Process -FilePath $file -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"/DIR=`"$installed`"","/LOG=`"$log`"") -PassThru -Wait
+    Write-Host "Installing $version at $installed"
+    # Do not let Restart Manager stop the CI job host if registration makes Windows load the TIP there.
+    $process = Start-Process -FilePath $file -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOCLOSEAPPLICATIONS','/SP-',"/DIR=`"$installed`"","/LOG=`"$log`"") -PassThru
+    if (-not $process.WaitForExit(180000)) {
+        if (Test-Path $log) { Get-Content $log -Tail 30 | Out-Host }
+        throw "Inno Setup $version did not complete in three minutes"
+    }
     if ($process.ExitCode -ne 0) {
-        Get-Content $log -Tail 20
+        if (Test-Path $log) { Get-Content $log -Tail 30 | Out-Host }
         throw "Inno Setup $version returned $($process.ExitCode)"
     }
     $current = (Get-Item $settingsExe).VersionInfo.ProductVersion
@@ -57,14 +63,22 @@ function Test-Readback([int] $port) {
         Stop-TestCompanions
         $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $testRoot "webview-$port"
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port --disable-gpu"
-        $process = Start-Process $settingsExe -WorkingDirectory $installed -PassThru
+        $stderr = Join-Path $testRoot "webview-$port-stderr.txt"
+        $process = Start-Process $settingsExe -WorkingDirectory $installed -RedirectStandardError $stderr -PassThru
         node "$PSScriptRoot/upgrade_readback.mjs" $port | Out-Host
         $result = $LASTEXITCODE
         if ($result -ne 0) {
             $process.Refresh()
             Write-Host "Settings diagnostics: process exited=$($process.HasExited) exitCode=$($process.ExitCode)"
+            & "$PSScriptRoot/Get-AcceptanceWebView.ps1" -SettingsPid $process.Id -Port $port -Profile $env:WEBVIEW2_USER_DATA_FOLDER
+            Get-CimInstance Win32_Process -Filter "ParentProcessId=$($process.Id)" |
+                Select-Object Name, ProcessId | Format-Table | Out-Host
+            if (Test-Path $stderr) { Get-Content $stderr -Tail 15 | Out-Host }
         }
         return $result
+    } catch {
+        Write-Warning "Installed settings readback failed: $($_.Exception.Message)"
+        return 1
     } finally {
         Stop-TestCompanions
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $savedArgs
@@ -104,9 +118,8 @@ function Get-ProfileHashes {
 Install-Setup $OldSetup '0.6.14'
 python "$PSScriptRoot/upgrade_fixture.py" $profilePath $installed "$repo/installer/skins/checksums.json"
 if ($LASTEXITCODE -ne 0) { throw 'Old profile fixture could not be initialized' }
-$oldRead = Test-Readback 18317
-if ($oldRead -notin 0,77) { Write-Warning 'Old final failed native profile readback; continuing independent install tests' }
-$oldTyping = Test-Typing 'before'
+# Do not launch a settings/TSF host before replacing the old installation.
+# Windows can keep an activated TIP DLL loaded in the test session's shared processes.
 $oldExeHash = (Get-FileHash $settingsExe).Hash
 $oldHashes = Get-ProfileHashes
 $payload = @('assets/dict.db','assets/pinyin-v1.dbz','assets/pinyin-v1.json')
@@ -114,29 +127,35 @@ $payload += @(Get-ChildItem "$installed/Skins" -Filter '*.fcskin' | ForEach-Obje
 if ($payload.Count -ne 6) { throw 'Old final did not install exactly three original skin files' }
 $oldPayload = @{}
 foreach ($name in $payload) { $oldPayload[$name] = Get-SharedFileHash "$installed/$name" }
+Write-Host "Recorded old-version profile, learned words, bundled dictionaries and three installed skin hashes before upgrade"
 
 Install-Setup $NewSetup '0.6.15'
-foreach ($name in $payload) {
-    if ((Get-SharedFileHash "$installed/$name") -ne $oldPayload[$name]) { throw "Installed payload changed: $name" }
-}
 if ((Get-FileHash $settingsExe).Hash -eq $oldExeHash) { throw 'Settings executable was not replaced during upgrade' }
-$newHashes = Get-ProfileHashes
-if ($newHashes.Count -ne $oldHashes.Count) { throw 'Installed profile files changed across the upgrade' }
-foreach ($name in $oldHashes.Keys) {
-    if ($newHashes[$name] -ne $oldHashes[$name]) { throw "Changed user data after upgrade: $name" }
+try {
+    foreach ($name in $payload) {
+        if ((Get-SharedFileHash "$installed/$name") -ne $oldPayload[$name]) { throw "Installed payload changed: $name" }
+    }
+    $newHashes = Get-ProfileHashes
+    if ($newHashes.Count -ne $oldHashes.Count) { throw 'Installed profile files changed across the upgrade' }
+    foreach ($name in $oldHashes.Keys) {
+        if ($newHashes[$name] -ne $oldHashes[$name]) { throw "Changed user data after upgrade: $name" }
+    }
+    Write-Host "PASS no-uninstall 0.6.14 -> 0.6.15, unchanged user settings / selected skin / skin payloads / pinned history / user dictionary rows / bundled dictionaries"
+} catch {
+    Add-Content (Join-Path $testRoot 'readback-failed') $_.Exception.Message
+    Write-Warning "Upgrade data preservation failed: $($_.Exception.Message); continuing independent tests"
 }
-Write-Host "PASS no-uninstall 0.6.14 -> 0.6.15, unchanged user settings / selected skin / skin payloads / pinned history / user database / bundled dictionaries"
 $newRead = Test-Readback 18318
-if ($oldRead -notin 0,77 -or $newRead -notin 0,77 -or ($oldRead -eq 0 -and $newRead -ne 0)) {
-    Set-Content (Join-Path $testRoot 'readback-failed') "Old $oldRead New $newRead"
+if ($newRead -notin 0,77) {
+    Add-Content (Join-Path $testRoot 'readback-failed') "New client readback code $newRead"
     Write-Warning 'Installed-client readback failed; flag saved for the final gate after clipboard tests'
 }
 $newTyping = Test-Typing 'after'
 if ((Get-FileHash $NewSetup).Hash -ne $installerHash) { throw 'Tested setup file changed during validation' }
-Write-Host "UPGRADE_READBACK_OLD=$oldRead NEW=$newRead (0=passed,77=unavailable)"
-Write-Host "UPGRADE_TYPING_OLD=$oldTyping NEW=$newTyping (0=Han commit with candidate window,1=observed failure,77=unavailable)"
-if ($newTyping -eq 1 -or ($oldTyping -eq 0 -and $newTyping -ne 0)) {
-    Set-Content (Join-Path $testRoot 'typing-failed') "Old $oldTyping New $newTyping"
+Write-Host "UPGRADE_READBACK_NEW=$newRead (0=passed,77=unavailable)"
+Write-Host "UPGRADE_TYPING_NEW=$newTyping (0=Han commit with candidate window,1=observed failure,77=unavailable)"
+if ($newTyping -notin 0,77) {
+    Set-Content (Join-Path $testRoot 'typing-failed') "New client typing code $newTyping"
     Write-Warning 'Installed-package typing failed; flag saved for the final gate after clipboard tests'
 }
 exit 0

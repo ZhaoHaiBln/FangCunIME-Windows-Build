@@ -28,12 +28,6 @@ try {
     }
     $report = $output.GetAwaiter().GetResult()
     Write-Host $report
-    if ($probe.ExitCode -eq 77 -and $report.Contains('TYPING_RESULT=UNVERIFIED')) {
-        Write-Warning "INSTALLED_TYPING[$Phase]=UNVERIFIED Windows runner prerequisites (see reason above)"
-        return 77
-    }
-    if ($probe.ExitCode -ne 0 -or !$report.Contains('TYPING_RESULT=PASS')) { throw "Installed typing probe failed, exit $($probe.ExitCode)" }
-    Write-Host "INSTALLED_TYPING[$Phase]=PASS"
     if ((Test-Path -LiteralPath $bitmap) -and $report.Contains('CANDIDATE_BITMAP=captured')) {
         Add-Type -AssemblyName System.Drawing
         $image = [Drawing.Bitmap]::new($bitmap)
@@ -46,5 +40,11 @@ try {
             if ($bytes.Length -le 49152) { Write-Host "CANDIDATE_PNG_$Phase=$([Convert]::ToBase64String($bytes))" }
         } finally { $image.Dispose() }
     }
+    if ($probe.ExitCode -eq 77 -and $report.Contains('TYPING_RESULT=UNVERIFIED')) {
+        Write-Warning "INSTALLED_TYPING[$Phase]=UNVERIFIED Windows runner prerequisites (see reason above)"
+        return 77
+    }
+    if ($probe.ExitCode -ne 0 -or !$report.Contains('TYPING_RESULT=PASS')) { throw "Installed typing probe failed, exit $($probe.ExitCode)" }
+    Write-Host "INSTALLED_TYPING[$Phase]=PASS"
     return 0
 } finally { Pop-Location }

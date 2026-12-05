@@ -171,14 +171,14 @@ jobs:
         id: upgrade
         shell: pwsh
         run: |
-          ./tests/Test-FinalUpgrade.ps1 -OldSetup "$env:RUNNER_TEMP/fangcun-final-0.6.14/FangCunIME-0.6.14-win64-setup.exe" -NewSetup (Resolve-Path out/FangCunIME-0.6.15-win64-setup.exe)
+          ./tests/Invoke-AcceptanceDesktop.ps1 -Stage upgrade
       - name: Pair and exchange clipboard markers through the installed companion
         if: ${{ !cancelled() && steps.upgrade.outcome == 'success' }}
         shell: pwsh
         run: |
           python -m pip install cryptography pillow zxing-cpp websocket-client
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tests/pairing_installed_windows.py --exe "$env:RUNNER_TEMP/FangCunUpgradeTest/FangCunIME/FangCunSettings.exe" --report "$env:RUNNER_TEMP/pairing-result.json"
+          ./tests/Invoke-AcceptanceDesktop.ps1 -Stage pairing
       - name: Report installed input and profile outcomes
         if: ${{ !cancelled() }}
         shell: pwsh

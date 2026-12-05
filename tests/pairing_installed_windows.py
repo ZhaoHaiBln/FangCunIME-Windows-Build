@@ -160,6 +160,9 @@ def wait_for_main(proc, port, profile):
     except (TimeoutError, RuntimeError):
         print(f"Settings PID={proc.pid}, exit={proc.poll()}, CDP port={port}, "
               f"profile created={profile.is_dir()}, targets={sorted(observed)}", flush=True)
+        script = Path(__file__).with_name("Get-AcceptanceWebView.ps1")
+        subprocess.run(["pwsh", "-NoProfile", "-File", str(script), "-SettingsPid", str(proc.pid),
+                        "-Port", str(port), "-Profile", str(profile)], timeout=30, check=False)
         raise
 
 
@@ -234,7 +237,7 @@ def main():
                 raise
             passed("QR decoded from rendered WebView image")
             peer.join(qr, wait)
-            wait(lambda: view.js("document.querySelector('#pairing-devices').innerText.includes('CI simulated phone')"),"two-device list")
+            wait(lambda: view.js("document.querySelector('#pairing-devices').innerText.includes('CI simulated phone') && document.querySelector('#pairing-qr').hidden && !document.querySelector('#pairing-code').value"), "acknowledged pairing and two-device list")
             passed("scanned claim, signed membership, exchanged group key and listed peer")
             view.click("#pairing-close")
             win = "FC-WIN-"+secrets.token_hex(8)

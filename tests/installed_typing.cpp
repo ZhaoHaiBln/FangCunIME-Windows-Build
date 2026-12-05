@@ -11,6 +11,7 @@
 #include <vector>
 #include "../tsf/include/Guid.hpp"
 #include "installed_typing_store.hpp"
+#include "installed_typing_thread.hpp"
 
 using Microsoft::WRL::ComPtr;
 using namespace fangcun::tsf;
@@ -159,6 +160,7 @@ int wmain(int argc, wchar_t** argv) {
     if (FAILED(hr = thread.As(&keys))) return result(77, "system-keystroke-manager-unavailable", hr);
     ComPtr<ITfTextInputProcessor> manualTip;
     ComPtr<ITfKeyEventSink> manualSink;
+    ComPtr<ComponentInputHost> componentHost;
     CLSID foreground{};
     bool automatic = profileActive && GetModuleHandleW(L"FangCunTSF.dll") &&
                      SUCCEEDED(keys->GetForeground(&foreground)) && IsEqualGUID(foreground, CLSID_FangCunTextService);
@@ -170,11 +172,31 @@ int wmain(int argc, wchar_t** argv) {
         TfClientId tipId = TF_CLIENTID_NULL;
         if (FAILED(hr = thread.As(&ids)) || FAILED(hr = ids->GetClientId(CLSID_FangCunTextService, &tipId))) return result(77, "could-not-obtain-TIP-client-id", hr);
         if (FAILED(hr = CoCreateInstance(CLSID_FangCunTextService, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&manualTip)))) return result(1, "registered-TIP-instantiation-failed", hr);
-        if (FAILED(hr = manualTip->Activate(thread.Get(), tipId))) return result(77, "direct-TIP-activation-unavailable", hr);
-        if (FAILED(hr = manualTip.As(&manualSink))) return result(1, "registered-TIP-key-sink-unavailable", hr);
+        if (FAILED(hr = manualTip->Activate(thread.Get(), tipId))) {
+            printf("NATIVE_TIP_ACTIVATION=UNVERIFIED hr=0x%08lx\n", static_cast<unsigned long>(hr));
+            // The released TIP collapses both registration errors to E_FAIL. Probe the
+            // same subscriptions separately on the real manager and undo successful ones.
+            ComPtr<ITfSource> source;
+            ComPtr<ITfThreadMgrEventSink> events;
+            DWORD eventCookie = 0;
+            HRESULT eventHr = thread.As(&source);
+            if (SUCCEEDED(eventHr)) eventHr = manualTip.As(&events);
+            if (SUCCEEDED(eventHr)) eventHr = source->AdviseSink(IID_ITfThreadMgrEventSink, events.Get(), &eventCookie);
+            if (SUCCEEDED(eventHr)) source->UnadviseSink(eventCookie);
+            HRESULT keyHr = manualTip.As(&manualSink);
+            if (SUCCEEDED(keyHr)) keyHr = keys->AdviseKeyEventSink(tipId, manualSink.Get(), TRUE);
+            if (SUCCEEDED(keyHr)) keys->UnadviseKeyEventSink(tipId);
+            printf("SYSTEM_REGISTRATION thread-events=0x%08lx foreground-key-sink=0x%08lx\n",
+                   static_cast<unsigned long>(eventHr), static_cast<unsigned long>(keyHr));
+            manualSink.Reset();
+            componentHost.Attach(new ComponentInputHost(thread.Get()));
+            if (FAILED(hr = manualTip->Activate(componentHost.Get(), tid))) return result(77, "component-host-activation-unavailable", hr);
+            manualSink = componentHost->sink();
+            if (!manualSink) return result(1, "TIP-did-not-register-component-key-sink");
+        } else if (FAILED(hr = manualTip.As(&manualSink))) return result(1, "registered-TIP-key-sink-unavailable", hr);
         manualSink->OnSetFocus(TRUE);
     }
-    printf("TYPING_ROUTE=%s\n", automatic ? "Windows-keystroke-manager" : "registered-COM-TIP-direct-key-sink");
+    printf("TYPING_ROUTE=%s\n", componentHost ? "component-host-local-key-sink" : automatic ? "Windows-keystroke-manager" : "registered-COM-TIP-direct-key-sink");
     wchar_t loaded[32768]{};
     HMODULE module = GetModuleHandleW(L"FangCunTSF.dll");
     if (!module || !GetModuleFileNameW(module, loaded, 32768)) return result(77, "installed-TIP-not-loaded-by-system");
@@ -202,5 +224,10 @@ int wmain(int argc, wchar_t** argv) {
     for (auto c : text) if (c < 0x3400 || c > 0x9FFF) return result(1, "editor-text-not-Chinese");
     std::printf("COMMITTED_CODEPOINT=U+%04x length=%zu\n", unsigned(text[0]), text.size());
     if (store && !store.Get()->compositionEnded()) return result(1, "native-text-store-composition-never-ended");
+    if (manualTip) manualTip->Deactivate();
+    if (!automatic) {
+        puts("TYPING_COMPONENT_RESULT=PASS installed-TIP-candidate-and-Han-commit");
+        return result(77, "system-input-route-unverified-component-commit-observed");
+    }
     return result(0, store ? "installed-TSF-ITextStoreACP-numbered-candidate-committed" : "installed-TSF-RichEdit-numbered-candidate-committed");
 }
