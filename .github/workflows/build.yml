@@ -152,6 +152,21 @@ jobs:
           $new = 'out/FangCunIME-0.6.15-win64-setup.exe'
           if ((Get-FileHash $old).Hash -ine 'aae79398038d14d58f7dfb98e257844ba830745f0849d6014609ff2bfbd34c2a') { throw 'Unexpected baseline installer' }
           if ((Get-FileHash $new).Hash -ine $env:EXPECTED_NEW) { throw 'Unexpected new installer' }
+      - name: Ensure the Windows test host has the WebView2 runtime
+        shell: pwsh
+        run: |
+          $runtime = "${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application"
+          if (!(Get-ChildItem "$runtime/*/msedgewebview2.exe" -ErrorAction SilentlyContinue)) {
+            $bootstrap = Join-Path $env:RUNNER_TEMP 'WebView2Setup.exe'
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $bootstrap
+            $sig = Get-AuthenticodeSignature $bootstrap
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation[, ]') {
+              throw 'WebView2 bootstrapper signature verification failed'
+            }
+            $setup = Start-Process $bootstrap -ArgumentList '/silent','/install' -Wait -PassThru
+            if ($setup.ExitCode -ne 0) { throw "WebView2 setup returned $($setup.ExitCode)" }
+          }
+          Get-ChildItem "$runtime/*/msedgewebview2.exe" | ForEach-Object { Write-Host "WebView2 runtime $($_.VersionInfo.ProductVersion)" }
       - name: Install final 0.6.14 and upgrade in place to the release under test
         id: upgrade
         shell: pwsh
@@ -164,8 +179,20 @@ jobs:
           python -m pip install cryptography pillow zxing-cpp websocket-client
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tests/pairing_installed_windows.py --exe "$env:RUNNER_TEMP/FangCunUpgradeTest/FangCunIME/FangCunSettings.exe" --report "$env:RUNNER_TEMP/pairing-result.json"
-      - name: Report installed typing outcome
+      - name: Report installed input and profile outcomes
         if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           if (Test-Path "$env:RUNNER_TEMP/FangCunUpgradeTest/typing-failed") { throw 'Installed TSF typing failed. See upgrade logs.' }
+          if (Test-Path "$env:RUNNER_TEMP/FangCunUpgradeTest/readback-failed") { throw 'Installed settings profile readback failed. See upgrade logs.' }
+      - name: Keep installed-client acceptance evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-0.6.15-acceptance
+          if-no-files-found: ignore
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}/fangcun-typing-before/candidate.png
+            ${{ runner.temp }}/fangcun-typing-after/candidate.png
+            ${{ runner.temp }}/pairing-result.json

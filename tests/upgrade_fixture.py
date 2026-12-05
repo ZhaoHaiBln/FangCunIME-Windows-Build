@@ -71,5 +71,19 @@ def create(profile, installed, checksums):
         """)
 
 
+def user_dictionary_digest(path):
+    # Use SQLite's read-only snapshot: a live TSF host can hold the DB or its WAL.
+    with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=15) as db:
+        db.execute("BEGIN")
+        words = db.execute("SELECT id,text,spelling FROM personal_words ORDER BY id").fetchall()
+        frequencies = db.execute("SELECT text,count,updatedAt FROM user_freq ORDER BY text").fetchall()
+    assert any(row[1:] == ("银雾", "yin wu") for row in words)
+    assert ("银雾", 9, 1700000000000) in frequencies
+    return hashlib.sha256(json.dumps([words, frequencies], ensure_ascii=False).encode()).hexdigest()
+
+
 if __name__ == "__main__":
-    create(*map(Path, sys.argv[1:]))
+    if sys.argv[1] == "--user-dictionary-digest":
+        print(user_dictionary_digest(Path(sys.argv[2])))
+    else:
+        create(*map(Path, sys.argv[1:]))

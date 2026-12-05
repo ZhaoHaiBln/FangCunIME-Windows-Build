@@ -40,20 +40,35 @@ function Install-Setup([string] $file, [string] $version) {
     Write-Host "PASS installed $version and verified registered TSF and same uninstall identity"
 }
 
+function Stop-TestCompanions {
+    # TSF activation can start a tray instance which owns the WebView user-data directory.
+    foreach ($companion in @(Get-Process -Name FangCunSettings -ErrorAction SilentlyContinue)) {
+        if ($companion.Path -eq $settingsExe -and -not $companion.HasExited) {
+            Stop-Process -Id $companion.Id -Force
+            $companion.WaitForExit(10000) | Out-Null
+        }
+    }
+}
+
 function Test-Readback([int] $port) {
     $savedArgs = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
-    $process = $null
+    $savedFolder = $env:WEBVIEW2_USER_DATA_FOLDER
     try {
-        $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port"
-        $process = Start-Process $settingsExe -PassThru
+        Stop-TestCompanions
+        $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $testRoot "webview-$port"
+        $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port --disable-gpu"
+        $process = Start-Process $settingsExe -WorkingDirectory $installed -PassThru
         node "$PSScriptRoot/upgrade_readback.mjs" $port | Out-Host
-        return $LASTEXITCODE
-    } finally {
-        if ($null -ne $process -and -not $process.HasExited) {
-            Stop-Process -Id $process.Id -Force
-            $process.WaitForExit(10000) | Out-Null
+        $result = $LASTEXITCODE
+        if ($result -ne 0) {
+            $process.Refresh()
+            Write-Host "Settings diagnostics: process exited=$($process.HasExited) exitCode=$($process.ExitCode)"
         }
+        return $result
+    } finally {
+        Stop-TestCompanions
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $savedArgs
+        $env:WEBVIEW2_USER_DATA_FOLDER = $savedFolder
     }
 }
 
@@ -63,14 +78,26 @@ function Test-Typing([string] $phase) {
     } catch {
         Write-Warning "INSTALLED_TYPING[$phase]=FAILED $($_.Exception.Message)"
         return 1
+    } finally {
+        Stop-TestCompanions
     }
+}
+
+function Get-SharedFileHash([string] $path) {
+    # Dictionary assets and skins can be open in a host which loaded the registered IME.
+    $sharing = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+    $stream = [IO.File]::Open($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, $sharing)
+    try { return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) }
+    finally { $stream.Dispose() }
 }
 
 function Get-ProfileHashes {
     $hashes = @{}
-    $files = @((Get-Item "$profilePath/settings.ini"), (Get-Item "$profilePath/clipboard.json"), (Get-Item "$profilePath/user.db"))
+    $files = @((Get-Item "$profilePath/settings.ini"), (Get-Item "$profilePath/clipboard.json"))
     $files += @(Get-ChildItem "$profilePath/skins" -File -Recurse)
-    foreach ($file in $files) { $hashes[$file.FullName] = (Get-FileHash $file.FullName).Hash }
+    foreach ($file in $files) { $hashes[$file.FullName] = Get-SharedFileHash $file.FullName }
+    $hashes['logical-user-dictionary'] = python "$PSScriptRoot/upgrade_fixture.py" --user-dictionary-digest "$profilePath/user.db"
+    if ($LASTEXITCODE -ne 0) { throw 'Could not read the persisted personal dictionary and learned frequencies' }
     return $hashes
 }
 
@@ -78,7 +105,7 @@ Install-Setup $OldSetup '0.6.14'
 python "$PSScriptRoot/upgrade_fixture.py" $profilePath $installed "$repo/installer/skins/checksums.json"
 if ($LASTEXITCODE -ne 0) { throw 'Old profile fixture could not be initialized' }
 $oldRead = Test-Readback 18317
-if ($oldRead -notin 0,77) { throw 'Old final failed to load the synthetic old-version profile' }
+if ($oldRead -notin 0,77) { Write-Warning 'Old final failed native profile readback; continuing independent install tests' }
 $oldTyping = Test-Typing 'before'
 $oldExeHash = (Get-FileHash $settingsExe).Hash
 $oldHashes = Get-ProfileHashes
@@ -86,11 +113,11 @@ $payload = @('assets/dict.db','assets/pinyin-v1.dbz','assets/pinyin-v1.json')
 $payload += @(Get-ChildItem "$installed/Skins" -Filter '*.fcskin' | ForEach-Object { 'Skins/' + $_.Name })
 if ($payload.Count -ne 6) { throw 'Old final did not install exactly three original skin files' }
 $oldPayload = @{}
-foreach ($name in $payload) { $oldPayload[$name] = (Get-FileHash "$installed/$name").Hash }
+foreach ($name in $payload) { $oldPayload[$name] = Get-SharedFileHash "$installed/$name" }
 
 Install-Setup $NewSetup '0.6.15'
 foreach ($name in $payload) {
-    if ((Get-FileHash "$installed/$name").Hash -ne $oldPayload[$name]) { throw "Installed payload changed: $name" }
+    if ((Get-SharedFileHash "$installed/$name") -ne $oldPayload[$name]) { throw "Installed payload changed: $name" }
 }
 if ((Get-FileHash $settingsExe).Hash -eq $oldExeHash) { throw 'Settings executable was not replaced during upgrade' }
 $newHashes = Get-ProfileHashes
@@ -100,7 +127,10 @@ foreach ($name in $oldHashes.Keys) {
 }
 Write-Host "PASS no-uninstall 0.6.14 -> 0.6.15, unchanged user settings / selected skin / skin payloads / pinned history / user database / bundled dictionaries"
 $newRead = Test-Readback 18318
-if ($newRead -notin 0,77 -or ($oldRead -eq 0 -and $newRead -ne 0)) { throw 'New client failed native profile readback' }
+if ($oldRead -notin 0,77 -or $newRead -notin 0,77 -or ($oldRead -eq 0 -and $newRead -ne 0)) {
+    Set-Content (Join-Path $testRoot 'readback-failed') "Old $oldRead New $newRead"
+    Write-Warning 'Installed-client readback failed; flag saved for the final gate after clipboard tests'
+}
 $newTyping = Test-Typing 'after'
 if ((Get-FileHash $NewSetup).Hash -ne $installerHash) { throw 'Tested setup file changed during validation' }
 Write-Host "UPGRADE_READBACK_OLD=$oldRead NEW=$newRead (0=passed,77=unavailable)"

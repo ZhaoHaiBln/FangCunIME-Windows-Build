@@ -3,15 +3,24 @@ import assert from "node:assert/strict";
 import {setTimeout as wait} from "node:timers/promises";
 const [port] = process.argv.slice(2);
 let target;
-for (let attempt = 0; attempt < 120 && !target; attempt++) {
+let diagnostics = "debug endpoint did not respond";
+for (let attempt = 0; attempt < 180 && !target; attempt++) {
   try {
-    const listing = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-    target = listing.find(page => page.type === "page" && /^https?:\/\/tauri\.localhost\/(index\.html)?$/.test(page.url));
-  } catch {}
+    const listing = await (await fetch(`http://127.0.0.1:${port}/json/list`, {signal:AbortSignal.timeout(2000)})).json();
+    diagnostics = "targets: " + listing.map(page => {
+      const url = URL.parse(page.url);
+      return `${page.type}:${url?.origin}${url?.pathname}`;
+    }).join(", ");
+    target = listing.find(page => {
+      const url = URL.parse(page.url);
+      return page.webSocketDebuggerUrl && ["page", "webview"].includes(page.type) &&
+        url?.hostname === "tauri.localhost" && !url.searchParams.has("mode");
+    });
+  } catch (error) { diagnostics = error.cause?.code || error.message; }
   if (!target) await wait(250);
 }
 if (!target) {
-  console.log("NOT VERIFIED: installed settings WebView unavailable on CI desktop");
+  console.log("NOT VERIFIED: installed settings WebView unavailable on CI desktop (" + diagnostics + ")");
   process.exit(77);
 }
 const client = new WebSocket(target.webSocketDebuggerUrl);
@@ -20,6 +29,8 @@ await new Promise((resolve, reject) => {
   client.addEventListener("error", reject, {once:true});
 });
 const expression = `(async () => {
+  for (let attempt = 0; !window.__TAURI_INTERNALS__?.invoke && attempt < 100; attempt++)
+    await new Promise(resolve => setTimeout(resolve, 50));
   const invoke = window.__TAURI_INTERNALS__.invoke;
   const settings = await invoke("load_settings");
   const library = await invoke("skin_library_snapshot");

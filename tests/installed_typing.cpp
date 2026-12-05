@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 #include "../tsf/include/Guid.hpp"
+#include "installed_typing_store.hpp"
 
 using Microsoft::WRL::ComPtr;
 using namespace fangcun::tsf;
@@ -38,13 +39,19 @@ static HWND candidateWindow() {
     return window;
 }
 
-static bool press(ITfKeystrokeMgr* mgr, WPARAM key) {
+static bool press(ITfKeystrokeMgr* mgr, ITfKeyEventSink* direct, ITfContext* context, WPARAM key) {
     BOOL eaten = FALSE;
     const LPARAM flags = 1 | (static_cast<LPARAM>(MapVirtualKeyW(static_cast<UINT>(key), MAPVK_VK_TO_VSC)) << 16);
-    if (FAILED(mgr->TestKeyDown(key, flags, &eaten)) || !eaten) return false;
-    if (FAILED(mgr->KeyDown(key, flags, &eaten)) || !eaten) return false;
+    HRESULT hr = direct ? direct->OnTestKeyDown(context, key, flags, &eaten) : mgr->TestKeyDown(key, flags, &eaten);
+    if (FAILED(hr) || !eaten) return false;
+    hr = direct ? direct->OnKeyDown(context, key, flags, &eaten) : mgr->KeyDown(key, flags, &eaten);
+    if (FAILED(hr) || !eaten) return false;
     const LPARAM released = flags | static_cast<LPARAM>(0xC0000000u);
-    if (SUCCEEDED(mgr->TestKeyUp(key, released, &eaten)) && eaten) mgr->KeyUp(key, released, &eaten);
+    hr = direct ? direct->OnTestKeyUp(context, key, released, &eaten) : mgr->TestKeyUp(key, released, &eaten);
+    if (SUCCEEDED(hr) && eaten) {
+        if (direct) direct->OnKeyUp(context, key, released, &eaten);
+        else mgr->KeyUp(key, released, &eaten);
+    }
     pump(90);
     return true;
 }
@@ -117,35 +124,83 @@ int wmain(int argc, wchar_t** argv) {
     TF_INPUTPROCESSORPROFILE info{};
     if (FAILED(hr = profiles->GetProfile(TF_PROFILETYPE_INPUTPROCESSOR, kLangIdZhCn, CLSID_FangCunTextService, GUID_FangCunProfile_Flypy, nullptr, &info))) return result(1, "installed-profile-missing", hr);
     hr = profiles->ActivateProfile(TF_PROFILETYPE_INPUTPROCESSOR, kLangIdZhCn, CLSID_FangCunTextService, GUID_FangCunProfile_Flypy, nullptr, TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE | TF_IPPMF_FORPROCESS | TF_IPPMF_ENABLEPROFILE);
-    if (FAILED(hr)) return result(77, "runner-could-not-activate-Chinese-profile", hr);
+    const bool activationAccepted = SUCCEEDED(hr);
     SetFocus(edit); pump(1500);
     TF_INPUTPROCESSORPROFILE active{};
     hr = profiles->GetActiveProfile(GUID_TFCAT_TIP_KEYBOARD, &active);
-    if (FAILED(hr) || !IsEqualGUID(active.guidProfile, GUID_FangCunProfile_Flypy)) return result(77, "runner-did-not-activate-requested-profile", hr);
+    const bool profileActive = activationAccepted && SUCCEEDED(hr) && IsEqualGUID(active.clsid, CLSID_FangCunTextService)
+                               && IsEqualGUID(active.guidProfile, GUID_FangCunProfile_Flypy);
     ComPtr<ITfDocumentMgr> document;
     ComPtr<ITfContext> context;
-    if (FAILED(thread->GetFocus(&document)) || !document || FAILED(document->GetTop(&context)) || !context) return result(77, "RichEdit-has-no-TSF-input-context");
+    ComPtr<TestTextStore> store;
+    if (FAILED(thread->GetFocus(&document)) || !document || FAILED(document->GetTop(&context)) || !context) {
+        puts("RICHEDIT_TYPING=UNVERIFIED reason=RichEdit-has-no-TSF-input-context");
+        // Register an editable application document explicitly, as TSF-aware editors do.
+        // Use a separate display window; the original RichEdit cannot own these edits.
+        ShowWindow(edit, SW_HIDE);
+        edit = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 10, 10, 580, 130,
+                               parent, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (!edit) return result(77, "explicit-text-store-view-unavailable");
+        SetFocus(edit);
+        store.Attach(new TestTextStore(edit));
+        document.Reset(); context.Reset();
+        if (FAILED(hr = thread->CreateDocumentMgr(&document))) return result(77, "system-document-manager-creation-failed", hr);
+        TfEditCookie cookie = 0;
+        if (FAILED(hr = document->CreateContext(tid, 0, static_cast<ITextStoreACP*>(store.Get()), &context, &cookie))) return result(77, "system-context-creation-failed", hr);
+        if (FAILED(hr = document->Push(context.Get()))) return result(77, "system-context-push-failed", hr);
+        if (FAILED(hr = thread->SetFocus(document.Get()))) return result(77, "system-document-focus-failed", hr);
+        pump(500);
+        ComPtr<ITfDocumentMgr> focused;
+        if (FAILED(hr = thread->GetFocus(&focused)) || focused.Get() != document.Get()) return result(77, "system-document-lost-focus", hr);
+    }
+    printf("TYPING_HOST=%s\n", store ? "explicit-ITextStoreACP" : "RichEdit");
+    fflush(stdout);
+    ComPtr<ITfKeystrokeMgr> keys;
+    if (FAILED(hr = thread.As(&keys))) return result(77, "system-keystroke-manager-unavailable", hr);
+    ComPtr<ITfTextInputProcessor> manualTip;
+    ComPtr<ITfKeyEventSink> manualSink;
+    CLSID foreground{};
+    bool automatic = profileActive && GetModuleHandleW(L"FangCunTSF.dll") &&
+                     SUCCEEDED(keys->GetForeground(&foreground)) && IsEqualGUID(foreground, CLSID_FangCunTextService);
+    if (!automatic) {
+        puts("SYSTEM_INPUT_ROUTE=UNVERIFIED reason=no-active-FangCun-keystroke-sink");
+        // Construct the registered installed service, using its real client ID in the
+        // real TSF thread/context; do not report this as ordinary OS keyboard routing.
+        ComPtr<ITfClientId> ids;
+        TfClientId tipId = TF_CLIENTID_NULL;
+        if (FAILED(hr = thread.As(&ids)) || FAILED(hr = ids->GetClientId(CLSID_FangCunTextService, &tipId))) return result(77, "could-not-obtain-TIP-client-id", hr);
+        if (FAILED(hr = CoCreateInstance(CLSID_FangCunTextService, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&manualTip)))) return result(1, "registered-TIP-instantiation-failed", hr);
+        if (FAILED(hr = manualTip->Activate(thread.Get(), tipId))) return result(77, "direct-TIP-activation-unavailable", hr);
+        if (FAILED(hr = manualTip.As(&manualSink))) return result(1, "registered-TIP-key-sink-unavailable", hr);
+        manualSink->OnSetFocus(TRUE);
+    }
+    printf("TYPING_ROUTE=%s\n", automatic ? "Windows-keystroke-manager" : "registered-COM-TIP-direct-key-sink");
     wchar_t loaded[32768]{};
     HMODULE module = GetModuleHandleW(L"FangCunTSF.dll");
     if (!module || !GetModuleFileNameW(module, loaded, 32768)) return result(77, "installed-TIP-not-loaded-by-system");
     std::error_code ec;
     if (!std::filesystem::equivalent(loaded, std::filesystem::path(argv[1]) / L"FangCunTSF.dll", ec)) return result(1, "system-loaded-a-different-DLL");
-    ComPtr<ITfKeystrokeMgr> keys;
-    if (FAILED(hr = thread.As(&keys))) return result(77, "system-keystroke-manager-unavailable", hr);
-    for (char key : std::string("NI")) if (!press(keys.Get(), key)) return result(1, "letter-not-handled-by-active-TIP");
+    for (char key : std::string("NI")) if (!press(keys.Get(), manualSink.Get(), context.Get(), key)) return result(1, "letter-not-handled-by-active-TIP");
     HWND candidate = nullptr;
     for (int i = 0; i < 40 && !candidate; ++i) { pump(100); candidate = candidateWindow(); }
     if (!candidate) return result(1, "TIP-did-not-display-candidate-window");
-    pump(1500); // Let the actual asynchronous dictionary lookup and first paint settle.
-    RECT cr{}; GetClientRect(candidate, &cr);
+    RECT cr{};
+    for (int i = 0; i < 80; ++i) {
+        pump(100);
+        GetClientRect(candidate, &cr);
+        if (cr.bottom > 0 && cr.right > 4 * cr.bottom) break;
+    }
+    pump(300);
+    GetClientRect(candidate, &cr);
     std::printf("CANDIDATE_HWND_CLIENT_PX=%ldx%ld\n", cr.right, cr.bottom);
     if (!cr.bottom || cr.right < 2 * cr.bottom) return result(1, "candidate-strip-geometry-not-horizontal");
     std::printf("CANDIDATE_BITMAP=%s\n", captureCandidate(candidate, argv[2]) ? "captured" : "unavailable");
-    if (!press(keys.Get(), '1')) return result(1, "number-one-not-handled");
+    if (!press(keys.Get(), manualSink.Get(), context.Get(), '1')) return result(1, "number-one-not-handled");
     pump(400);
     const std::wstring text = documentText(edit);
     if (text.empty() || text.find_first_not_of(L"\r\n") == std::wstring::npos || candidateWindow()) return result(1, "candidate-did-not-commit-or-dismiss");
     for (auto c : text) if (c < 0x3400 || c > 0x9FFF) return result(1, "editor-text-not-Chinese");
     std::printf("COMMITTED_CODEPOINT=U+%04x length=%zu\n", unsigned(text[0]), text.size());
-    return result(0, "installed-TSF-RichEdit-numbered-candidate-committed");
+    if (store && !store.Get()->compositionEnded()) return result(1, "native-text-store-composition-never-ended");
+    return result(0, store ? "installed-TSF-ITextStoreACP-numbered-candidate-committed" : "installed-TSF-RichEdit-numbered-candidate-committed");
 }
