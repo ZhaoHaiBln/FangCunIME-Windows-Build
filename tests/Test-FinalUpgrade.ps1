@@ -65,8 +65,12 @@ function Test-Readback([int] $port) {
         $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port --disable-gpu --force-renderer-accessibility"
         $stderr = Join-Path $testRoot "webview-$port-stderr.txt"
         $process = Start-Process $settingsExe -WorkingDirectory $installed -RedirectStandardError $stderr -PassThru
-        node "$PSScriptRoot/upgrade_readback.mjs" $port | Out-Host
+        python "$PSScriptRoot/upgrade_readback_uia.py" $process.Id | Out-Host
         $result = $LASTEXITCODE
+        if ($result -eq 77 -and !$process.HasExited) {
+            node "$PSScriptRoot/upgrade_readback.mjs" $port | Out-Host
+            $result = $LASTEXITCODE
+        }
         if ($result -ne 0) {
             $process.Refresh()
             Write-Host "Settings diagnostics: process exited=$($process.HasExited) exitCode=$($process.ExitCode)"
@@ -74,10 +78,6 @@ function Test-Readback([int] $port) {
             Get-CimInstance Win32_Process -Filter "ParentProcessId=$($process.Id)" |
                 Select-Object Name, ProcessId | Format-Table | Out-Host
             if (Test-Path $stderr) { Get-Content $stderr -Tail 15 | Out-Host }
-        }
-        if ($result -eq 77 -and !$process.HasExited) {
-            python "$PSScriptRoot/upgrade_readback_uia.py" $process.Id | Out-Host
-            $result = $LASTEXITCODE
         }
         return $result
     } catch {

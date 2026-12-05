@@ -28,7 +28,9 @@ try {
         Write-Host 'DESKTOP_TYPING=UNVERIFIED reason=system-WPF-runtime-not-installed'
         $rc=77
     } else {
-        & "$framework/csc.exe" /nologo /platform:x64 /target:exe /out:editor-probe.exe @refs "$PSScriptRoot/installed_typing_wpf.cs"
+        $editorSource = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot 'installed_typing_wpf.cs')).ProviderPath
+        Copy-Item -LiteralPath $editorSource -Destination (Join-Path $work 'EditorProbe.cs')
+        & "$framework/csc.exe" /nologo /platform:x64 /target:exe /out:editor-probe.exe @refs EditorProbe.cs
         if ($LASTEXITCODE -ne 0) { throw 'Could not compile WPF foreground editor' }
         try {
             $tip='0804:{A7F6E5D4-3C2B-4A19-8F0E-1D2C3B4A5968}{B8E7D6C5-4D3C-4B2A-9E1F-2E3D4C5B6A79}'
@@ -52,12 +54,14 @@ try {
         $stdout=Join-Path $work 'editor-out.txt'
         $stderr=Join-Path $work 'editor-err.txt'
         $child=Start-Process (Join-Path $work 'editor-probe.exe') -WorkingDirectory $work -ArgumentList ('"'+$InstallDir+'"') -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+        $null=$child.Handle
         if (!$child.WaitForExit(27000)) {
             $child.Kill(); $child.WaitForExit()
             Write-Host 'DESKTOP_TYPING=UNVERIFIED reason=editor-never-gained-foreground-or-hung'
             $rc=77
         } else {
             $rc=$child.ExitCode
+            if ($null -eq $rc) { throw 'Foreground probe produced no process exit status' }
             if ($rc -eq 0 -and !(Select-String -Path $stdout -SimpleMatch 'DESKTOP_TYPING=PASS')) { throw 'Missing foreground editor success receipt' }
         }
         if (Test-Path $stdout) { Get-Content $stdout | Write-Host }
