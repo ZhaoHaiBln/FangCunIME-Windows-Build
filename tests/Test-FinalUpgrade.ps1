@@ -14,8 +14,8 @@ $testRoot = Join-Path $env:RUNNER_TEMP 'FangCunUpgradeTest'
 $installed = Join-Path $testRoot 'FangCunIME'
 $profilePath = Join-Path $env:LOCALAPPDATA 'FangCunIME'
 $settingsExe = Join-Path $installed 'FangCunSettings.exe'
-if ((Get-FileHash $OldSetup).Hash -ne 'aae79398038d14d58f7dfb98e257844ba830745f0849d6014609ff2bfbd34c2a') {
-    throw 'The old installer differs from the c39d7b7 final release'
+if ((Get-FileHash $OldSetup).Hash -ne '029bc296737e202a40bd5f1e93edf9547c8e5049ea5fec4fead5087ca08490d7') {
+    throw 'The old installer differs from the published 0.6.15 release'
 }
 $installerHash = (Get-FileHash $NewSetup).Hash
 Write-Host "UPGRADE_TEST_SETUP_SHA256=$installerHash"
@@ -119,7 +119,7 @@ function Get-ProfileHashes {
     return $hashes
 }
 
-Install-Setup $OldSetup '0.6.14'
+Install-Setup $OldSetup '0.6.15'
 python "$PSScriptRoot/upgrade_fixture.py" $profilePath $installed "$repo/installer/skins/checksums.json"
 if ($LASTEXITCODE -ne 0) { throw 'Old profile fixture could not be initialized' }
 # Do not launch a settings/TSF host before replacing the old installation.
@@ -133,7 +133,7 @@ $oldPayload = @{}
 foreach ($name in $payload) { $oldPayload[$name] = Get-SharedFileHash "$installed/$name" }
 Write-Host "Recorded old-version profile, learned words, bundled dictionaries and three installed skin hashes before upgrade"
 
-Install-Setup $NewSetup '0.6.15'
+Install-Setup $NewSetup '0.6.16'
 if ((Get-FileHash $settingsExe).Hash -eq $oldExeHash) { throw 'Settings executable was not replaced during upgrade' }
 try {
     foreach ($name in $payload) {
@@ -144,7 +144,7 @@ try {
     foreach ($name in $oldHashes.Keys) {
         if ($newHashes[$name] -ne $oldHashes[$name]) { throw "Changed user data after upgrade: $name" }
     }
-    Write-Host "PASS no-uninstall 0.6.14 -> 0.6.15, unchanged user settings / selected skin / skin payloads / pinned history / user dictionary rows / bundled dictionaries"
+    Write-Host "PASS no-uninstall 0.6.15 -> 0.6.16, unchanged user settings / selected skin / skin payloads / pinned history / user dictionary rows / bundled dictionaries"
 } catch {
     Add-Content (Join-Path $testRoot 'readback-failed') $_.Exception.Message
     Write-Warning "Upgrade data preservation failed: $($_.Exception.Message); continuing independent tests"

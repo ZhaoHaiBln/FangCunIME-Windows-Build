@@ -17,7 +17,7 @@ function Invoke-Stage {
     if ($Stage -eq 'pairing') {
         & python "$PSScriptRoot/pairing_installed_windows.py" --exe "$env:RUNNER_TEMP/FangCunUpgradeTest/FangCunIME/FangCunSettings.exe" --report "$env:RUNNER_TEMP/pairing-result.json"
     } else {
-        & "$PSHOME/pwsh.exe" -NoProfile -File "$PSScriptRoot/Test-FinalUpgrade.ps1" -OldSetup "$env:RUNNER_TEMP/fangcun-final-0.6.14/FangCunIME-0.6.14-win64-setup.exe" -NewSetup "$repo/out/FangCunIME-0.6.15-win64-setup.exe"
+        & "$PSHOME/pwsh.exe" -NoProfile -File "$PSScriptRoot/Test-FinalUpgrade.ps1" -OldSetup "$env:RUNNER_TEMP/fangcun-final-0.6.15/FangCunIME-0.6.15-win64-setup.exe" -NewSetup "$repo/out/FangCunIME-0.6.16-win64-setup.exe"
     }
 }
 if ($ChildEnv) {
