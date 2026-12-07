@@ -516,11 +516,19 @@ void CandidateWindow::computePageBounds(
         totalPages = 0;
         return;
     }
-    size_t ps = (pageSize_ >= 1 && pageSize_ <= 9) ? pageSize_ : kPageSize;
-    totalPages = (totalCount + ps - 1) / ps;
     size_t safeSelected = (selectedIndex_ >= 0 && static_cast<size_t>(selectedIndex_) < totalCount)
         ? static_cast<size_t>(selectedIndex_)
         : 0;
+    if (!pageStarts_.empty() && pageStarts_.front() == 0 && pageStarts_.back() < totalCount) {
+        auto it = std::upper_bound(pageStarts_.begin(), pageStarts_.end(), safeSelected);
+        currentPage = it == pageStarts_.begin() ? 0 : static_cast<size_t>((it - pageStarts_.begin()) - 1);
+        totalPages = pageStarts_.size();
+        pageStart = pageStarts_[currentPage];
+        pageEnd = (currentPage + 1 < totalPages) ? pageStarts_[currentPage + 1] : totalCount;
+        return;
+    }
+    size_t ps = (pageSize_ >= 1 && pageSize_ <= 9) ? pageSize_ : kPageSize;
+    totalPages = (totalCount + ps - 1) / ps;
     currentPage = safeSelected / ps;
     pageStart = currentPage * ps;
     pageEnd = std::min(totalCount, pageStart + ps);
@@ -533,6 +541,7 @@ void CandidateWindow::recalculateSize() {
     visibleCodeWidthDp_ = 0.0f;
 
     if (toastActive_ && composing_.empty()) {
+        pageStarts_.clear();
         int newW = static_cast<int>(std::ceil(dpToPx(92.0f)));
         int newH = static_cast<int>(std::ceil(dpToPx(40.0f)));
         if (newW != width_ || newH != height_) {
@@ -555,8 +564,8 @@ void CandidateWindow::recalculateSize() {
     // this window or reserve an invisible first column.
     singleCodeWidth_ = 0.0f;
     // Constrain in logical pixels to the caret monitor, including high-DPI
-    // desktops. Text ellipsizes; its numbered hit target remains in the strip.
-    float maximumWidth = 760.0f;
+    // desktops. Long phrases reduce per-page count before ellipsizing.
+    float maximumWidth = kDesktopCandidateMaxWidth;
     MONITORINFO monitor{sizeof(MONITORINFO)};
     const HMONITOR handle = MonitorFromRect(&lastCaretRect_, MONITOR_DEFAULTTONEAREST);
     if (handle && GetMonitorInfoW(handle, &monitor)) {
@@ -565,25 +574,40 @@ void CandidateWindow::recalculateSize() {
     }
     maximumWidth = std::max(maximumWidth, 160.0f);
     const float textSize = primaryFormat_ ? primaryFormat_->GetFontSize() : 18.0f;
-    pageSize_ = compactCandidatePageSize(preferredPageSize_, maximumWidth, textSize);
+    const float padding = (kStripPadding + kStripBorder) * 2.0f;
+    const float pagerSlotWidth = kDesktopPagerButtonWidth * 2.0f + 6.0f;
+    const float candidatePadding = 12.0f + kDesktopCandidateIndexWidth + kCandidateTrailingPadding;
+    const float cellMinimum = 40.0f + std::max(16.0f, textSize) + 2.0f;
+    const size_t maxPerPage = compactCandidatePageSize(preferredPageSize_, maximumWidth, textSize);
+    std::vector<float> measuredWidths;
+    measuredWidths.reserve(candidates_.size());
+    for (const auto& candidate : candidates_) {
+        const float wordWidth = measureTextWidthDip(dwriteFactory_, primaryFormat_, utf8ToWide(candidate));
+        measuredWidths.push_back(std::max(cellMinimum, std::ceil(wordWidth) + candidatePadding));
+    }
+    pageStarts_ = compactCandidatePageStarts(
+        measuredWidths,
+        maxPerPage,
+        maximumWidth - padding,
+        maximumWidth - padding - pagerSlotWidth);
+    pageSize_ = maxPerPage;
     if (onPageSize_) onPageSize_(pageSize_);
+    if (onPageLayout_) onPageLayout_(pageStarts_);
     size_t start = 0, end = 0, page = 0, pages = 0;
     computePageBounds(start, end, page, pages);
-    const float pagerWidth = pages > 1 ? kDesktopPagerButtonWidth * 2.0f + 6.0f : 0.0f;
-    const float candidatePadding = 12.0f + kDesktopCandidateIndexWidth + kCandidateTrailingPadding;
+    const float pagerWidth = pages > 1 ? pagerSlotWidth : 0.0f;
     horizontalCellWidths_.clear();
     horizontalCellWidths_.reserve(end - start);
     float contentWidth = pagerWidth;
     for (size_t index = start; index < end; ++index) {
         const float wordWidth = measureTextWidthDip(dwriteFactory_, index == start ? primaryFormat_ : secondaryFormat_,
             utf8ToWide(candidates_[index]));
-        const float itemWidth = std::ceil(wordWidth) + candidatePadding;
+        const float itemWidth = std::max(cellMinimum, std::ceil(wordWidth) + candidatePadding);
         horizontalCellWidths_.push_back(itemWidth);
         contentWidth += itemWidth;
     }
-    const float padding = (kStripPadding + kStripBorder) * 2.0f;
     const float fittedWidth = std::clamp(contentWidth, 80.0f, maximumWidth - padding);
-    fitCompactCandidateWidths(horizontalCellWidths_, fittedWidth - pagerWidth, 40.0f + textSize + 2.0f);
+    fitCompactCandidateWidths(horizontalCellWidths_, fittedWidth - pagerWidth, cellMinimum);
     const float rowHeight = std::max(34.0f, candidateHeightDp_ + 4.0f);
     const int newW = static_cast<int>(std::ceil(dpToPx(fittedWidth + padding)));
     const int newH = static_cast<int>(std::ceil(dpToPx(rowHeight + padding)));
@@ -913,7 +937,7 @@ void CandidateWindow::onPaint() {
             size_t start = 0, end = 0, page = 0, pages = 0;
             computePageBounds(start, end, page, pages);
             float x = left;
-            for (size_t index = start; index < end; ++index) {
+            for (size_t index = start; index < end && (index - start) < horizontalCellWidths_.size(); ++index) {
                 const size_t local = index - start;
                 const auto cell = rect(x, top, x + horizontalCellWidths_[local], bottom);
                 const bool active = !pending_ && static_cast<int>(index) == selectedIndex_;

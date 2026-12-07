@@ -534,6 +534,80 @@ int runKeyHandlerTests() {
                   "A normal desktop preserves the user's nine-candidate preference");
     }
 
+    // Long multi-character candidates expand within desktop bounds and reduce
+    // per-page count before shrinking words into unreadable ellipses.
+    {
+        const float stripPadding = 12.0f;
+        const float pagerWidth = 2.0f * kDesktopPagerButtonWidth + 6.0f;
+
+        // 7 four-character phrases at max font size fit on one desktop page.
+        std::vector<float> fourCharDesktop(14, 132.0f);
+        const auto desktopPages = compactCandidatePageStarts(
+            fourCharDesktop, 7, kDesktopCandidateMaxWidth - stripPadding,
+            kDesktopCandidateMaxWidth - stripPadding - pagerWidth);
+        KH_ASSERT(desktopPages.size() == 2 && desktopPages[0] == 0 && desktopPages[1] == 7,
+                  "Seven 4-char phrases at large font fit on the first desktop page without truncation");
+
+        // On a narrower 760-dip monitor, pack only complete phrases per page.
+        std::vector<float> narrowMixed = {132, 132, 132, 132, 132, 132, 132, 86, 86, 86, 86, 86};
+        const auto narrowPages = compactCandidatePageStarts(
+            narrowMixed, 7, 760.0f - stripPadding, 760.0f - stripPadding - pagerWidth);
+        KH_ASSERT(narrowPages.size() == 2 && narrowPages[0] == 0 && narrowPages[1] == 5,
+                  "Narrow strip shows 5 complete phrases on page 1 and 7 complete items on page 2");
+
+        // Single-page fast path when all candidates fit without a pager.
+        std::vector<float> fiveFit(5, 215.0f);
+        const auto singlePage = compactCandidatePageStarts(
+            fiveFit, 7, kDesktopCandidateMaxWidth - stripPadding,
+            kDesktopCandidateMaxWidth - stripPadding - pagerWidth);
+        KH_ASSERT(singlePage.size() == 1 && singlePage[0] == 0,
+                  "Candidates fitting without a pager remain on one page");
+
+        // Oversized single candidate takes its own page without blocking later pages.
+        std::vector<float> monster = {1400.0f, 86.0f, 86.0f};
+        const auto monsterPages = compactCandidatePageStarts(
+            monster, 7, kDesktopCandidateMaxWidth - stripPadding,
+            kDesktopCandidateMaxWidth - stripPadding - pagerWidth);
+        KH_ASSERT(monsterPages.size() == 2 && monsterPages[0] == 0 && monsterPages[1] == 1,
+                  "An oversized single candidate gets its own page and leaves short ones intact");
+
+        // Variable page boundaries stay synchronized in KeyHandler for digits and paging.
+        std::vector<float> sentenceWidths = {280, 260, 310, 180, 130, 86, 86, 86, 86, 86, 86, 86};
+        const auto sentencePages = compactCandidatePageStarts(
+            sentenceWidths, 7, kDesktopCandidateMaxWidth - stripPadding,
+            kDesktopCandidateMaxWidth - stripPadding - pagerWidth);
+        KH_ASSERT(sentencePages.size() == 3 &&
+                      sentencePages[0] == 0 && sentencePages[1] == 4 && sentencePages[2] == 11,
+                  "Long sentences pack 4 on page 1, 7 shorter words on page 2, and 1 on page 3");
+
+        DeferredInputFixture fixture;
+        fixture.handler.setPageSize(7);
+        std::vector<std::string> words;
+        for (std::size_t i = 0; i < sentenceWidths.size(); ++i) words.push_back("长词" + std::to_string(i));
+        fixture.type('w');
+        fixture.reply(0, words);
+        fixture.handler.setPageStarts(sentencePages);
+        KH_ASSERT(fixture.handler.totalPages() == 3 &&
+                      fixture.handler.pageStart() == 0 && fixture.handler.pageEnd() == 4,
+                  "KeyHandler adopts variable page boundaries for the active candidate list");
+        KH_ASSERT(fixture.handler.shouldEatKey({'4', '4'}) && !fixture.handler.shouldEatKey({'5', '5'}),
+                  "Digits beyond the shorter first page are not accepted");
+        KH_ASSERT(fixture.handler.movePage(1).selectedIndex == 4 &&
+                      fixture.handler.currentPage() == 1 &&
+                      fixture.handler.pageStart() == 4 && fixture.handler.pageEnd() == 11,
+                  "Next page jumps to the exact start of page 2");
+        KH_ASSERT(fixture.handler.shouldEatKey({'7', '7'}) && !fixture.handler.shouldEatKey({'8', '8'}),
+                  "Full second page accepts digits 1..7 only");
+        KH_ASSERT(fixture.handler.movePage(1).selectedIndex == 11 &&
+                      fixture.handler.movePage(-1).selectedIndex == 4 &&
+                      fixture.handler.movePage(-1).selectedIndex == 0,
+                  "Forward and backward paging traverses variable page starts cleanly");
+        fixture.handler.movePage(1);
+        const auto picked = fixture.handler.onKeyDown({'7', '7'});
+        KH_ASSERT(picked.commitText && picked.textToCommit == "长词10",
+                  "Digit 7 on page 2 commits index 4 + 6 = 10");
+    }
+
     // 7. English mode toggle and CapsLock uppercase passthrough
     {
         ShiftTapTracker tap;

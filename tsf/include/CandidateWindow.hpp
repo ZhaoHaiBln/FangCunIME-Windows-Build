@@ -33,6 +33,7 @@ public:
     using SettingsCallback = std::function<void()>;
     using PageCallback = std::function<void(int delta)>;
     using PageSizeCallback = std::function<void(size_t effectiveSize)>;
+    using PageLayoutCallback = std::function<void(const std::vector<size_t>& pageStarts)>;
 
     explicit CandidateWindow(
         SelectCallback onSelect,
@@ -65,6 +66,7 @@ public:
     void hide();
     bool isVisible() const;
     void setPageSize(size_t size) { preferredPageSize_ = (size >= 5 && size <= 9) ? size : kPageSize; }
+    void setPageLayoutCallback(PageLayoutCallback onPageLayout) { onPageLayout_ = std::move(onPageLayout); }
     // Legacy layout values remain readable in settings; the approved desktop UI
     // always renders one compact candidate strip. Preedit belongs to the TSF host.
     void setLayout(CandidateLayout) { layout_ = CandidateLayout::SingleRow; }
@@ -116,6 +118,7 @@ private:
     SettingsCallback onOpenSettings_;
     PageCallback onPageChange_;
     PageSizeCallback onPageSize_;
+    PageLayoutCallback onPageLayout_;
 
     std::string composing_;
     std::string lastGlowComposing_;
@@ -123,6 +126,7 @@ private:
     std::wstring visibleCode_;
     float visibleCodeWidthDp_ = 0.0f;
     std::vector<std::string> candidates_;
+    std::vector<size_t> pageStarts_;
     std::vector<float> horizontalCellWidths_;
     std::vector<RECT> candidateRects_;
     std::vector<size_t> candidateIndices_;

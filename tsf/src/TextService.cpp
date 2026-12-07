@@ -293,6 +293,9 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* ptim, TfClientId tid, DWORD d
         [this](size_t livePageSize) {
             if (keyHandler_) keyHandler_->setPageSize(livePageSize);
         });
+    candidateWindow_->setPageLayoutCallback([this](const std::vector<size_t>& pageStarts) {
+        if (keyHandler_) keyHandler_->setPageStarts(pageStarts);
+    });
     candidateWindow_->setPageSize(static_cast<size_t>(settings_.pageSize));
     candidateWindow_->setWheelPaging(settings_.wheelPaging);
     candidateWindow_->setLayout(parseCandidateLayout(settings_.candidateLayout));

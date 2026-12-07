@@ -29,6 +29,7 @@ inline constexpr float desktopFirstCandidateSize(int configuredSize) {
 inline constexpr float kDesktopCandidateIndexWidth = 16.0f;
 inline constexpr float kDesktopPagerButtonWidth = 22.0f;
 inline constexpr float kStandaloneDesktopCandidateRadius = 7.0f;
+inline constexpr float kDesktopCandidateMaxWidth = 1120.0f;
 
 // The persisted preference is an upper bound. A narrow/high-DPI monitor
 // reduces the live page in BOTH the window and KeyHandler, never just the paint.
@@ -37,6 +38,47 @@ inline std::size_t compactCandidatePageSize(std::size_t preferred, float availab
     const float cellMinimum = 40.0f + std::max(16.0f, textSize) + 2.0f;
     const float contentWidth = std::max(0.0f, availableWidth - 12.0f - 2.0f * kDesktopPagerButtonWidth - 6.0f);
     return std::min(preferred, std::max<std::size_t>(1, static_cast<std::size_t>(contentWidth / cellMinimum)));
+}
+
+// Partition candidates into pages whose actual measured cells fit horizontally
+// without squeezing multiple phrases into unreadable single-character ellipses.
+// Each page holds 1..maxPerPage items; a single candidate wider than the strip
+// occupies its own page and is later clipped by fitCompactCandidateWidths.
+inline std::vector<std::size_t> compactCandidatePageStarts(
+    const std::vector<float>& itemWidths,
+    std::size_t maxPerPage,
+    float availableWithoutPager,
+    float availableWithPager) {
+    std::vector<std::size_t> starts;
+    if (itemWidths.empty()) return starts;
+    maxPerPage = std::clamp<std::size_t>(maxPerPage, 1, 9);
+    availableWithoutPager = std::max(0.0f, availableWithoutPager);
+    availableWithPager = std::max(0.0f, availableWithPager);
+
+    if (itemWidths.size() <= maxPerPage) {
+        float total = 0.0f;
+        for (const float width : itemWidths) total += std::max(0.0f, width);
+        if (total <= availableWithoutPager + 0.01f) {
+            starts.push_back(0);
+            return starts;
+        }
+    }
+
+    std::size_t index = 0;
+    while (index < itemWidths.size()) {
+        starts.push_back(index);
+        float used = std::max(0.0f, itemWidths[index]);
+        std::size_t count = 1;
+        ++index;
+        while (index < itemWidths.size() && count < maxPerPage) {
+            const float nextWidth = std::max(0.0f, itemWidths[index]);
+            if (used + nextWidth > availableWithPager + 0.01f) break;
+            used += nextWidth;
+            ++count;
+            ++index;
+        }
+    }
+    return starts;
 }
 
 inline void fitCompactCandidateWidths(std::vector<float>& widths, float available, float cellMinimum) {

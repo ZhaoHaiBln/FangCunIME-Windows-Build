@@ -102,6 +102,7 @@ KeyAction KeyHandler::clearContext(bool keepCommitPlan) {
     bool hadComposing = !composing_.empty() || !candidates_.empty();
     composing_.clear();
     candidates_.clear();
+    pageStarts_.clear();
     candidatesPending_ = false;
     selectedIndex_ = 0;
     pendingBoundary_ = PendingBoundaryType::None;
@@ -162,7 +163,8 @@ bool KeyHandler::shouldEatKey(const KeyInput& key) const {
         }
         if (key.ascii >= '1' && key.ascii <= '9' && !key.shift) {
             size_t localIdx = static_cast<size_t>(key.ascii - '1');
-            return localIdx < pageSize_ && (candidatesPending_ || (pageStart() + localIdx) < candidates_.size());
+            if (candidatesPending_) return localIdx < pageSize_;
+            return (pageStart() + localIdx) < pageEnd();
         }
         // Page +/- with [=] and [-]
         if ((key.ascii == '-' || key.ascii == '=') && !candidates_.empty()) {
@@ -271,6 +273,7 @@ KeyAction KeyHandler::processKeyDown(const KeyInput& key) {
             if (composing_.empty()) {
                 if (cancelFn_) cancelFn_();
                 candidates_.clear();
+                pageStarts_.clear();
                 candidatesPending_ = false;
                 action.hideCandidates = true;
             } else {
@@ -325,7 +328,7 @@ KeyAction KeyHandler::processKeyDown(const KeyInput& key) {
                 return action;
             }
             size_t globalIdx = pageStart() + localIdx;
-            if (globalIdx < candidates_.size()) {
+            if (globalIdx < pageEnd()) {
                 return commitCandidateAt(globalIdx, false);
             }
             return action; // Pass through if digit out of range
@@ -419,6 +422,7 @@ KeyAction KeyHandler::processAsyncCandidates(
     }
 
     candidates_ = std::move(results);
+    pageStarts_.clear();
     candidatesPending_ = false;
     selectedIndex_ = 0;
 
@@ -459,6 +463,25 @@ KeyAction KeyHandler::moveSelection(int delta) {
     return action;
 }
 
+void KeyHandler::setPageStarts(std::vector<size_t> starts) {
+    if (starts.empty() || candidates_.empty() || starts.front() != 0 || starts.back() >= candidates_.size()) {
+        pageStarts_.clear();
+        return;
+    }
+    for (size_t i = 1; i < starts.size(); ++i) {
+        if (starts[i] <= starts[i - 1]) {
+            pageStarts_.clear();
+            return;
+        }
+    }
+    pageStarts_ = std::move(starts);
+}
+
+bool KeyHandler::hasPageStarts() const {
+    return !pageStarts_.empty() && !candidates_.empty() &&
+           pageStarts_.front() == 0 && pageStarts_.back() < candidates_.size();
+}
+
 KeyAction KeyHandler::movePage(int delta) {
     KeyAction action;
     if (candidates_.empty() || delta == 0) return action;
@@ -466,7 +489,9 @@ KeyAction KeyHandler::movePage(int delta) {
     int curPage = static_cast<int>(currentPage());
     int targetPage = std::clamp(curPage + delta, 0, std::max(0, total - 1));
     if (targetPage != curPage) {
-        selectedIndex_ = targetPage * static_cast<int>(pageSize_);
+        selectedIndex_ = hasPageStarts()
+            ? static_cast<int32_t>(pageStarts_[static_cast<size_t>(targetPage)])
+            : targetPage * static_cast<int>(pageSize_);
     }
     action.handled = true;
     action.showCandidates = true;
@@ -479,15 +504,31 @@ KeyAction KeyHandler::movePage(int delta) {
 size_t KeyHandler::currentPage() const {
     if (candidates_.empty() || selectedIndex_ <= 0) return 0;
     size_t idx = std::min(static_cast<size_t>(selectedIndex_), candidates_.size() - 1);
+    if (hasPageStarts()) {
+        auto it = std::upper_bound(pageStarts_.begin(), pageStarts_.end(), idx);
+        return it == pageStarts_.begin() ? 0 : static_cast<size_t>((it - pageStarts_.begin()) - 1);
+    }
     return idx / pageSize_;
 }
 
 size_t KeyHandler::pageStart() const {
-    return currentPage() * pageSize_;
+    const size_t page = currentPage();
+    if (hasPageStarts() && page < pageStarts_.size()) return pageStarts_[page];
+    return page * pageSize_;
+}
+
+size_t KeyHandler::pageEnd() const {
+    if (candidates_.empty()) return 0;
+    if (hasPageStarts()) {
+        const size_t page = currentPage();
+        return (page + 1 < pageStarts_.size()) ? pageStarts_[page + 1] : candidates_.size();
+    }
+    return std::min(candidates_.size(), pageStart() + pageSize_);
 }
 
 size_t KeyHandler::totalPages() const {
     if (candidates_.empty()) return 0;
+    if (hasPageStarts()) return pageStarts_.size();
     return (candidates_.size() + pageSize_ - 1) / pageSize_;
 }
 

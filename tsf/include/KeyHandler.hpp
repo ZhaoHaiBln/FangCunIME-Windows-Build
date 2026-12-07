@@ -80,8 +80,12 @@ public:
     bool capsLockBypass() const { return capsLockBypass_; }
 
     // Runtime page capacity may be smaller than the persisted 5-9 preference.
-    void setPageSize(size_t size) { pageSize_ = (size >= 1 && size <= 9) ? size : kPageSize; }
+    void setPageSize(size_t size) {
+        pageSize_ = (size >= 1 && size <= 9) ? size : kPageSize;
+        pageStarts_.clear();
+    }
     size_t pageSize() const { return pageSize_; }
+    void setPageStarts(std::vector<size_t> starts);
 
     void setPersonalizedLearning(bool enabled) { personalizedLearning_ = enabled; }
 
@@ -117,6 +121,7 @@ public:
     int32_t selectedIndex() const { return selectedIndex_; }
     size_t currentPage() const;
     size_t pageStart() const;
+    size_t pageEnd() const;
     size_t totalPages() const;
 
 private:
@@ -160,6 +165,8 @@ private:
     std::string mapChinesePunctuation(char ascii) const;
     bool isComposingKey(const KeyInput& key) const;
 
+    bool hasPageStarts() const;
+
     AsyncQueryFn asyncQuery_;
     LearnFn learnFn_;
     CancelQueriesFn cancelFn_;
@@ -170,6 +177,7 @@ private:
     bool chinesePunctuation_ = true;
     bool capsLockBypass_ = true;
     size_t pageSize_ = kPageSize;
+    std::vector<size_t> pageStarts_;
     bool personalizedLearning_ = true;
 
     uint64_t sessionGeneration_ = 1;
