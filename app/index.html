@@ -6,7 +6,7 @@
     <title>方寸输入法</title>
     <link rel="stylesheet" href="./src/style.css" />
     <link rel="stylesheet" href="./src/redesign.css" />
-    <link rel="stylesheet" href="./src/approved-desktop.css" />
+    <link rel="stylesheet" href="./src/cloud-glass.css" />
   </head>
   <body>
     <div id="app" class="win-shell">
@@ -100,7 +100,7 @@
           <!-- TAB: 输入方案与行为 (Default Active, matches Mockup 1) -->
           <section class="tab-pane is-active" data-pane="input">
             <div class="pane-header-row">
-              <div><p class="pane-eyebrow">方寸 · WINDOWS</p><h2 class="pane-title">输入，自有分寸。</h2><p class="pane-intro">清晰的候选，熟悉的输入节奏。</p></div>
+              <div><h2 class="pane-title">输入，自有分寸。</h2><p class="pane-intro">清晰的候选，熟悉的输入节奏。</p></div>
               <div class="preview-mode-pills">
                 <button id="btn-preview-light" class="mini-pill is-active" type="button" title="浅色候选窗预览">浅色候选</button>
                 <button id="btn-preview-dark" class="mini-pill" type="button" title="当前皮肤的深色候选窗预览">深色候选</button>
@@ -251,7 +251,7 @@
 
           <!-- TAB: 常规 (Includes Floating Status Bar #3 & General Controls) -->
           <section class="tab-pane" data-pane="general">
-            <div class="pane-header-row"><div><p class="pane-eyebrow">FANGCUN · GENERAL</p><h2 class="pane-title">常规与状态栏</h2><p class="pane-intro">在桌面上快速切换，也保留你熟悉的快捷键。</p></div></div>
+            <div class="pane-header-row"><div><h2 class="pane-title">常规与状态栏</h2><p class="pane-intro">在桌面上快速切换，也保留你熟悉的快捷键。</p></div></div>
             <div class="section-card">
               <div class="section-card-head">
                 <div>
@@ -284,7 +284,7 @@
 
           <!-- TAB: 皮肤外观 (Includes Light #1 & Dark #2 Candidate Window Showcase) -->
           <section class="tab-pane" data-pane="theme">
-            <div class="pane-header-row"><div><p class="pane-eyebrow">FANGCUN · APPEARANCE</p><h2 class="pane-title">皮肤外观</h2><p class="pane-intro">浅色与深色各有清晰层次，本地皮肤随时切换。</p></div></div>
+            <div class="pane-header-row"><div><h2 class="pane-title">皮肤外观</h2><p class="pane-intro">浅色与深色各有清晰层次，本地皮肤随时切换。</p></div></div>
 
             <div class="dual-cand-showcase">
               <div class="showcase-box">
@@ -464,7 +464,7 @@
           <!-- TAB: AI 助手 -->
           <section id="ai-workbench" class="tab-pane" data-pane="ai">
             <div class="pane-header-row">
-              <div><p class="pane-eyebrow">FANGCUN · AI STUDIO</p><h2 class="pane-title">AI 助手</h2><p class="pane-intro">口述、帮写与翻译，结果先留在这里。</p></div>
+              <div><h2 class="pane-title">AI 助手</h2><p class="pane-intro">口述、帮写与翻译，结果先留在这里。</p></div>
               <button id="ai-open-config" class="mini-pill" type="button" aria-controls="ai-config">服务设置</button>
             </div>
             <p id="ai-config-state" class="ai-state" role="status" aria-live="polite">正在读取 AI 设置…</p>
@@ -522,7 +522,7 @@
             <div class="settings-list-card">
               <div class="setting-row">
                 <span class="setting-label">当前版本</span>
-                <span class="setting-value-tag">v0.6.16 (Windows x64 · TSF + Tauri v2)</span>
+                <span class="setting-value-tag">v0.7.0 (Windows x64 · TSF + Tauri v2 · 云玻浮岛)</span>
               </div>
               <div class="setting-row">
                 <span class="setting-label">核心特性</span>
@@ -577,7 +577,12 @@
               <span class="footer-sep">·</span>
               <button id="altv-clear" class="clip-link-btn" type="button">清空未置顶</button>
             </div>
-            <button id="altv-open-settings" class="altv-gear-btn" type="button" title="打开完整剪贴板设置">⚙️</button>
+            <button id="altv-open-settings" class="altv-gear-btn" type="button" title="打开完整剪贴板设置" aria-label="打开完整剪贴板设置">
+              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <circle cx="10" cy="10" r="2.8" stroke="currentColor" stroke-width="1.6" />
+                <path d="M10 3.2V5M10 15V16.8M3.2 10H5M15 10H16.8M5.2 5.2L6.5 6.5M13.5 13.5L14.8 14.8M14.8 5.2L13.5 6.5M6.5 13.5L5.2 14.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+            </button>
           </div>
         </div>
       </div>

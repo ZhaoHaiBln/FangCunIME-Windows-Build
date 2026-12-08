@@ -13,11 +13,11 @@ namespace {
 constexpr wchar_t kCandidateWndClass[] = L"FangCunCandidateWindowClass";
 constexpr wchar_t kUiFontFamily[] = L"Microsoft YaHei UI";
 constexpr float kCandidateTrailingPadding = 12.0f;
-constexpr float kStripPadding = 5.0f;
+constexpr float kStripPadding = 6.0f;
 constexpr float kStripBorder = 1.0f;
 
-constexpr float kStockWindowRadiusDp = 12.0f;
-constexpr float kStockCandidateRadiusDp = 8.0f;
+constexpr float kStockWindowRadiusDp = 16.0f;
+constexpr float kStockCandidateRadiusDp = 11.0f;
 
 // Runtime lookup keeps Windows 10 support and adds no new DLL dependency.
 void preferRoundedCandidateWindow(HWND window) {
@@ -542,7 +542,7 @@ void CandidateWindow::recalculateSize() {
 
     if (toastActive_ && composing_.empty()) {
         pageStarts_.clear();
-        int newW = static_cast<int>(std::ceil(dpToPx(92.0f)));
+        int newW = static_cast<int>(std::ceil(dpToPx(108.0f)));
         int newH = static_cast<int>(std::ceil(dpToPx(40.0f)));
         if (newW != width_ || newH != height_) {
             width_ = newW;
@@ -878,18 +878,50 @@ void CandidateWindow::onPaint() {
     const auto role = [&](skin::ColorRole name, uint32_t light, uint32_t dark) {
         return custom ? custom->color(name) : color(darkMode_ ? dark : light);
     };
-    // Original pack colors with native desktop geometry. Phone key textures
-    // never stretch across the candidate row or become pager buttons.
-    const auto background = role(skin::ColorRole::CandidateBackground, 0xFFF2F3F5, 0xFF25272B);
-    const auto ink = role(skin::ColorRole::CandidateText, 0xFF1D1D1F, 0xFFF5F5F7);
-    const auto muted = role(skin::ColorRole::Muted, 0xFF626872, 0xFFBAC0CA);
-    const auto selection = role(skin::ColorRole::Selection, 0xFF39404C, 0xFFDFE3EA);
-    const auto selectedInk = role(skin::ColorRole::OnSelection, 0xFFFFFFFF, 0xFF1C2027);
-    const auto border = role(skin::ColorRole::Border, 0xFFCFD3DA, 0xFF535863);
+    // Cloud Glass stock palette, or exact imported .fcskin colors with refined
+    // floating-island geometry. Phone key textures never stretch across desktop rows.
+    const auto background = role(skin::ColorRole::CandidateBackground, 0xFFFAF8F5, 0xFF131826);
+    const auto ink = role(skin::ColorRole::CandidateText, 0xFF1C1917, 0xFFF4F6FB);
+    const auto muted = role(skin::ColorRole::Muted, 0xFF6D655E, 0xFF9BA7BE);
+    const auto selection = role(skin::ColorRole::Selection, 0xFFD83B12, 0xFFE64820);
+    const auto selectedInk = role(skin::ColorRole::OnSelection, 0xFFFFFFFF, 0xFFFFFFFF);
+    const auto border = role(skin::ColorRole::Border, 0xFFD8DCE6, 0xFF313D56);
+    const auto backgroundTop = color(darkMode_ ? 0xFF1C2336 : 0xFFFFFFFF);
+    const auto backgroundBottom = color(darkMode_ ? 0xFF0F131F : 0xFFF2F4F8);
+    const auto selectionTop = color(darkMode_ ? 0xFFF45A32 : 0xFFE8481E);
+    const auto selectionBottom = color(darkMode_ ? 0xFFD63B14 : 0xFFCC350E);
+    const auto specularRim = color(darkMode_ ? 0x38FFFFFF : 0xE6FFFFFF);
+    const std::array<ColorArgb, 4> cloudGlassGlow{
+        color(darkMode_ ? 0xFFFF653C : 0xFFFF6238),
+        color(darkMode_ ? 0xFF8B5CF6 : 0xFFFFA07A),
+        color(darkMode_ ? 0xFF34D399 : 0xFFFB7185),
+        color(darkMode_ ? 0xFF38BDF8 : 0xFFF59E0B),
+    };
     const float w = width_ * 96.0f / dpi_, h = height_ * 96.0f / dpi_;
     const float inset = kStripBorder + kStripPadding;
     const float left = inset, right = w - inset, top = inset, bottom = h - inset;
     const auto rect = [](float l, float t, float r, float b) { return D2D1::RectF(l, t, r, b); };
+    const auto fillVerticalGradient = [&](const D2D1_ROUNDED_RECT& roundedRect, ColorArgb topColor, ColorArgb bottomColor) {
+        const D2D1_GRADIENT_STOP stops[] = {
+            {0.0f, toD2DColor(topColor)},
+            {1.0f, toD2DColor(bottomColor)},
+        };
+        ID2D1GradientStopCollection* stopsCollection = nullptr;
+        if (FAILED(renderTarget_->CreateGradientStopCollection(stops, 2, &stopsCollection)) || !stopsCollection) {
+            return false;
+        }
+        ID2D1LinearGradientBrush* gradient = nullptr;
+        const auto props = D2D1::LinearGradientBrushProperties(
+            D2D1::Point2F(0.0f, roundedRect.rect.top),
+            D2D1::Point2F(0.0f, roundedRect.rect.bottom));
+        const bool ok = SUCCEEDED(renderTarget_->CreateLinearGradientBrush(props, stopsCollection, &gradient)) && gradient;
+        if (ok) {
+            renderTarget_->FillRoundedRectangle(roundedRect, gradient);
+            gradient->Release();
+        }
+        stopsCollection->Release();
+        return ok;
+    };
 
     candidateRects_.clear();
     candidateIndices_.clear();
@@ -897,6 +929,11 @@ void CandidateWindow::onPaint() {
     renderTarget_->BeginDraw();
     renderTarget_->SetTransform(D2D1::Matrix3x2F::Identity());
     renderTarget_->Clear(toD2DColor(background));
+    const float outerRadius = toastActive_ ? (h - 1.0f) * 0.5f : kStockWindowRadiusDp;
+    if (!custom) {
+        fillVerticalGradient(D2D1::RoundedRect(rect(0.0f, 0.0f, w, h), outerRadius, outerRadius),
+            backgroundTop, backgroundBottom);
+    }
     ID2D1SolidColorBrush* brush = nullptr;
     renderTarget_->CreateSolidColorBrush(toD2DColor(ink), &brush);
     if (brush) {
@@ -911,10 +948,20 @@ void CandidateWindow::onPaint() {
                     std::lround(dpToPx(r.right)), std::lround(dpToPx(r.bottom))};
         };
         if (toastActive_ && composing_.empty()) {
-            text(toastEnglish_ ? L"英文" : L"中文", primaryFormat_, rect(left + 10, 0, right, h), ink);
+            const auto chip = rect(left + 1.0f, top, left + 33.0f, bottom);
+            const auto chipRounded = D2D1::RoundedRect(chip, (chip.bottom - chip.top) * 0.5f, (chip.bottom - chip.top) * 0.5f);
+            if (custom || !fillVerticalGradient(chipRounded, selectionTop, selectionBottom)) {
+                brush->SetColor(toD2DColor(selection));
+                renderTarget_->FillRoundedRectangle(chipRounded, brush);
+            }
+            const std::wstring badge = toastEnglish_ ? L"EN" : L"中";
+            const float badgeW = measureTextWidthDip(dwriteFactory_, codeFormat_, badge);
+            const float badgeX = chip.left + std::max(0.0f, ((chip.right - chip.left) - badgeW) * 0.5f);
+            text(badge, codeFormat_, rect(badgeX, chip.top, chip.right, chip.bottom), selectedInk);
+            text(toastEnglish_ ? L"英文" : L"中文", codeFormat_, rect(chip.right + 10.0f, top, right, bottom), ink);
         } else {
             const auto pulses = glowEngine_.buildRenderCircles(w, h, 1.0f, darkMode_,
-                custom ? custom->glow : skinMetrics(skin_).glowColors);
+                custom ? custom->glow : cloudGlassGlow);
             for (const auto& pulse : pulses) {
                 // Bright atmosphere stays beneath opaque selected cells and all
                 // glyphs. Engine expiry and the system motion preference stop it.
@@ -942,20 +989,35 @@ void CandidateWindow::onPaint() {
                 const auto cell = rect(x, top, x + horizontalCellWidths_[local], bottom);
                 const bool active = !pending_ && static_cast<int>(index) == selectedIndex_;
                 const bool hover = !pending_ && static_cast<int>(index) == hoveredCandidate_;
-                if (active || hover) {
-                    brush->SetColor(toD2DColor(active ? selection : ColorArgb::lerp(background, ink, .08f)));
-                    renderTarget_->FillRoundedRectangle(D2D1::RoundedRect(cell, kStockCandidateRadiusDp, kStockCandidateRadiusDp), brush);
+                if (active) {
+                    const auto pill = D2D1::RoundedRect(cell, kStockCandidateRadiusDp, kStockCandidateRadiusDp);
+                    if (custom || !fillVerticalGradient(pill, selectionTop, selectionBottom)) {
+                        brush->SetColor(toD2DColor(selection));
+                        renderTarget_->FillRoundedRectangle(pill, brush);
+                    }
+                    if (!custom) {
+                        brush->SetColor(toD2DColor(color(0x36FFFFFF)));
+                        renderTarget_->DrawRoundedRectangle(
+                            D2D1::RoundedRect(rect(cell.left + 0.5f, cell.top + 0.5f, cell.right - 0.5f, cell.bottom - 0.5f),
+                                kStockCandidateRadiusDp, kStockCandidateRadiusDp),
+                            brush, 1.0f);
+                    }
+                } else if (hover) {
+                    brush->SetColor(toD2DColor(ColorArgb::lerp(background, ink, darkMode_ ? 0.11f : 0.06f)));
+                    renderTarget_->FillRoundedRectangle(
+                        D2D1::RoundedRect(cell, kStockCandidateRadiusDp, kStockCandidateRadiusDp), brush);
                 }
                 const float numberX = cell.left + 12.0f;
                 const float wordX = numberX + kDesktopCandidateIndexWidth;
-                // A neutral backing beneath the word prevents bright
-                // pulses from lowering text contrast without dulling the borders.
-                if (!active && !hover) {
-                    brush->SetColor(toD2DColor(background.withAlpha(.90f)));
+                // A neutral backing beneath inactive words keeps bright typing glow
+                // pulses readable without masking the subtle idle glass gradient.
+                if (!active && !hover && !pulses.empty()) {
+                    brush->SetColor(toD2DColor(background.withAlpha(0.88f)));
                     renderTarget_->FillRoundedRectangle(D2D1::RoundedRect(
-                        rect(cell.left + 3, cell.top + 4, cell.right - 3, cell.bottom - 4), 5, 5), brush);
+                        rect(cell.left + 3, cell.top + 4, cell.right - 3, cell.bottom - 4), 7.0f, 7.0f), brush);
                 }
-                text(std::to_wstring(local + 1), indexFormat_, rect(numberX, top, wordX, bottom), active ? selectedInk : muted);
+                text(std::to_wstring(local + 1), indexFormat_, rect(numberX, top, wordX, bottom),
+                    active ? selectedInk : muted);
                 text(utf8ToWide(candidates_[index]), local == 0 ? primaryFormat_ : secondaryFormat_,
                     rect(wordX, top, cell.right - kCandidateTrailingPadding, bottom),
                     active ? selectedInk : pending_ ? muted : ink);
@@ -965,23 +1027,28 @@ void CandidateWindow::onPaint() {
             }
             if (pages > 1) {
                 const float pagerLeft = right - kDesktopPagerButtonWidth * 2.0f;
-                brush->SetColor(toD2DColor(ColorArgb::lerp(background, border, .5f)));
-                renderTarget_->DrawLine(D2D1::Point2F(pagerLeft - 3, top + 6), D2D1::Point2F(pagerLeft - 3, bottom - 6), brush, 1);
+                brush->SetColor(toD2DColor(ColorArgb::lerp(background, border, 0.65f)));
+                renderTarget_->DrawLine(D2D1::Point2F(pagerLeft - 3, top + 7), D2D1::Point2F(pagerLeft - 3, bottom - 7), brush, 1);
                 for (int direction : {-1, 1}) {
                     const bool enabled = !pending_ && (direction < 0 ? page > 0 : page + 1 < pages);
                     const float startX = pagerLeft + (direction > 0 ? kDesktopPagerButtonWidth : 0.0f);
                     const auto cell = rect(startX, top, startX + kDesktopPagerButtonWidth, bottom);
                     const float cx = startX + kDesktopPagerButtonWidth * .5f, cy = (top + bottom) * .5f;
-                    brush->SetColor(toD2DColor(enabled ? ink : ColorArgb::lerp(background, ink, .38f)));
+                    brush->SetColor(toD2DColor(enabled ? ink : ColorArgb::lerp(background, ink, .32f)));
                     renderTarget_->DrawLine(D2D1::Point2F(cx - direction * 2, cy - 4), D2D1::Point2F(cx + direction * 2, cy), brush, 1.5f);
                     renderTarget_->DrawLine(D2D1::Point2F(cx + direction * 2, cy), D2D1::Point2F(cx - direction * 2, cy + 4), brush, 1.5f);
                     if (enabled) (direction < 0 ? prevPageRect_ : nextPageRect_) = hitRect(cell);
                 }
             }
         }
+        if (!custom) {
+            brush->SetColor(toD2DColor(specularRim));
+            const float innerRadius = std::max(0.0f, outerRadius - 1.0f);
+            renderTarget_->DrawRoundedRectangle(
+                D2D1::RoundedRect(rect(1.5f, 1.5f, w - 1.5f, h - 1.5f), innerRadius, innerRadius), brush, 1.0f);
+        }
         brush->SetColor(toD2DColor(border));
-        const float radius = toastActive_ ? (h - 1) * .5f : kStockWindowRadiusDp;
-        renderTarget_->DrawRoundedRectangle(D2D1::RoundedRect(rect(.5f, .5f, w - .5f, h - .5f), radius, radius), brush, 1);
+        renderTarget_->DrawRoundedRectangle(D2D1::RoundedRect(rect(.5f, .5f, w - .5f, h - .5f), outerRadius, outerRadius), brush, 1.0f);
         brush->Release();
     }
     if (renderTarget_->EndDraw() == D2DERR_RECREATE_TARGET) releaseDeviceResources();
