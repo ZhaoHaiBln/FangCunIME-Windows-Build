@@ -243,6 +243,27 @@ fn hide_window(app: AppHandle) {
 }
 
 #[tauri::command]
+fn minimize_window(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.minimize();
+    }
+}
+
+#[tauri::command]
+fn toggle_maximize_window(app: AppHandle) -> bool {
+    if let Some(win) = app.get_webview_window("main") {
+        let maximized = win.is_maximized().unwrap_or(false);
+        if maximized {
+            let _ = win.unmaximize();
+            return false;
+        }
+        let _ = win.maximize();
+        return true;
+    }
+    false
+}
+
+#[tauri::command]
 fn hide_clipboard_window(app: AppHandle) {
     cancel_ai_window(&app, "clipboard");
     if let Some(win) = app.get_webview_window("clipboard") {
@@ -514,7 +535,7 @@ fn apply_native_chrome(
     // These Windows 11 attributes safely return E_INVALIDARG on older Windows.
     // They affect only FangCun's own HWNDs; editor windows are never touched.
     const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
-    const DWMWCP_DONOTROUND: i32 = 1;
+    const DWMWCP_ROUND: i32 = 2;
     let fallback = builtin_skin_edits::caption_defaults(settings);
     let (background, text) = custom.unwrap_or(fallback);
     let color_ref = |rgb: u32| ((rgb & 0xff) << 16) | (rgb & 0xff00) | ((rgb >> 16) & 0xff);
@@ -524,7 +545,7 @@ fn apply_native_chrome(
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_WINDOW_CORNER_PREFERENCE,
-            (&DWMWCP_DONOTROUND as *const i32).cast(),
+            (&DWMWCP_ROUND as *const i32).cast(),
             4,
         );
         let _ = DwmSetWindowAttribute(hwnd, 35, (&caption as *const u32).cast(), 4);
@@ -853,6 +874,8 @@ pub fn run() {
             patch_settings,
             reset_settings,
             hide_window,
+            minimize_window,
+            toggle_maximize_window,
             hide_clipboard_window,
             open_settings_tab,
             toggle_statusbar,

@@ -945,6 +945,37 @@ document.getElementById("btn-close")!.addEventListener("click", async () => {
   finally { closingSettings = false; }
 });
 
+// Integrated Cloud Glass Titlebar Window Controls
+const winMaxBtn = document.getElementById("win-maximize") as HTMLButtonElement | null;
+async function toggleMainMaximize(): Promise<void> {
+  if (!nativeApp) return;
+  try {
+    const maximized = await invoke<boolean>("toggle_maximize_window");
+    if (winMaxBtn) {
+      winMaxBtn.classList.toggle("is-maximized", maximized);
+      winMaxBtn.title = maximized ? "还原" : "最大化";
+      winMaxBtn.setAttribute("aria-label", maximized ? "还原" : "最大化");
+    }
+  } catch { /* ignore window state errors */ }
+}
+
+document.getElementById("win-minimize")?.addEventListener("click", () => {
+  if (!nativeApp) return;
+  void invoke("minimize_window").catch(() => {});
+});
+winMaxBtn?.addEventListener("click", () => {
+  void toggleMainMaximize();
+});
+document.getElementById("win-close")?.addEventListener("click", () => {
+  if (!nativeApp) return;
+  void invoke("hide_window").catch(() => {});
+});
+document.querySelector<HTMLElement>(".sidebar")?.addEventListener("dblclick", (e) => {
+  const target = e.target as HTMLElement | null;
+  if (!target || target.closest("button, input, a, .sidebar-nav")) return;
+  void toggleMainMaximize();
+});
+
 async function init(): Promise<void> {
   if (appMode === "clipboard") {
     document.body.classList.add("mode-clipboard");
