@@ -59,6 +59,10 @@ struct CandidateWindowTestAccess {
     static bool hasCandidateColor(const CandidateWindow& window,uint8_t red) {
         return window.customSkin_ && window.customSkin_->theme().color(skin::ColorRole::CandidateText).r == red;
     }
+    static bool hasDecodedRole(const CandidateWindow& window, skin::ImageRole role) {
+        const auto idx = static_cast<size_t>(role);
+        return window.customSkin_ && window.customSkin_->pixels[idx] != nullptr;
+    }
     static bool neutral(const CandidateWindow& window) {
         return window.skin_ == fangcun::SkinPreset::SystemDefault && !window.activeBuiltinStyle();
     }
@@ -155,6 +159,8 @@ int main(){
     writeBytes(fontRoot/"light/paper.png",png,sizeof(png));writeBytes(colorRoot/"light/paper.png",png,sizeof(png));
     candidate.setCustomSkin(root,"fangcun.test",fontHash,true);
     CHECK(waitCandidateStyle(candidate,fontHash),"Saved dark local package loads before the first key");
+    CHECK(CandidateWindowTestAccess::hasDecodedRole(candidate,ImageRole::Candidates),
+          "Custom third-party .fcskin decodes candidate artwork for native rendering");
     candidate.update("a",{"啊","阿"},0,false,fangcun::InputScheme::Pinyin,fangcun::SkinPreset::WoodType,true,20,true);
     CHECK(CandidateWindowTestAccess::family(candidate)==L"Consolas"&&CandidateWindowTestAccess::family(candidate,true)==L"Consolas","First key uses the package's saved monospace font");
     auto* format=CandidateWindowTestAccess::primary(candidate);
@@ -285,6 +291,7 @@ int main(){
     CHECK(waitCandidateStyle(candidate, hash), "An unrelated same-base package loads after the desktop glass");
     candidate.update("da", words, 0, false, fangcun::InputScheme::Pinyin,
                      fangcun::SkinPreset::SystemDefault, false, 30, false);
+    CandidateWindowTestAccess::paint(candidate);
     CHECK(CandidateWindowTestAccess::primary(candidate) &&
           CandidateWindowTestAccess::primary(candidate)->GetFontSize() == fangcun::desktopFirstCandidateSize(30),
           "Other packages retain the same restrained desktop size after switching");

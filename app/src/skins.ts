@@ -92,6 +92,7 @@ function validActive(active: ActivePack): boolean {
 function clearTarget(target: HTMLElement): void {
   ownedVariables.forEach(name => target.style.removeProperty(name));
   delete target.dataset.localSkin;
+  delete target.dataset.hasSelectionImage;
   target.querySelectorAll<HTMLElement>(":scope > .fc-skin-image").forEach(layer => layer.remove());
   target.classList.remove("fc-skin-surface"); observer.unobserve(target); decorated.delete(target);
 }
@@ -125,7 +126,11 @@ function imageRole(target: HTMLElement, active: ActivePack, tone: Tone, role: Ro
       || !Array.isArray(descriptor.insets) || descriptor.insets.length !== 4 || !descriptor.insets.every(value => Number.isInteger(value) && value >= 0 && value <= 2048)) return;
   target.querySelectorAll<HTMLElement>(":scope > .fc-skin-image").forEach(layer => layer.remove());
   const layer = document.createElement("span"); layer.className = "fc-skin-image"; layer.setAttribute("aria-hidden", "true"); layer.dataset.role = role;
-  layer.style.clipPath = "inset(0 round " + getComputedStyle(target).borderRadius + ")";
+  if (role === "selection") {
+    target.dataset.hasSelectionImage = "true";
+  } else {
+    layer.style.clipPath = "inset(0 round " + getComputedStyle(target).borderRadius + ")";
+  }
   if (descriptor.scale === "nineSlice") {
     const [left, top, right, bottom] = descriptor.insets;
     layer.style.borderStyle = "solid"; layer.style.borderWidth = "0"; layer.style.borderImageSource = `url(${JSON.stringify(url)})`;
@@ -177,9 +182,9 @@ function applyActive(): void {
   previews.forEach(preview => {
     preview.toggleAttribute("data-desktop-candidates", desktop);
     preview.toggleAttribute("data-windows-candidates", windows);
-    const bracketed = !desktop && preview.dataset.imeTheme === "brutal";
+    // Native Windows TSF candidate window always renders plain numeric indices (1..9).
     preview.querySelectorAll<HTMLElement>(".cand-num").forEach((node, index) => {
-      node.textContent = bracketed ? `[${index + 1}]` : String(index + 1);
+      node.textContent = String(index + 1);
     });
   });
   if (!active || !matchesSelection) {

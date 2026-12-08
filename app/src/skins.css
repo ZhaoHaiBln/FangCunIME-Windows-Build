@@ -35,6 +35,7 @@
 :root[data-local-skin] .cand-window[data-local-skin] :is(.cand-num,.cand-word) { font-family:var(--fc-font); }
 :root[data-local-skin] .cand-window[data-local-skin] :is(.cand-bottom-strip,.cand-arrows .sharp-icon),:root[data-local-skin] .cand-window[data-local-skin] .cand-pill:not(.is-selected) :is(.cand-num,.cand-word) { color:var(--fc-candidate-text); }
 :root[data-local-skin] .cand-window[data-local-skin] .cand-pill.is-selected { background:var(--ime-cand-active-bg);color:var(--ime-cand-active-text);box-shadow:none; }
+:root[data-local-skin] .cand-window[data-local-skin] .cand-pill.is-selected[data-has-selection-image] { background:transparent;border-radius:0;box-shadow:none; }
 /* Imported desktop candidate styles mirror the TSF index, code and pager geometry. */
 .cand-window[data-desktop-candidates] {
   --preview-candidate-divider: color-mix(in srgb, var(--ime-border) 45%, transparent);

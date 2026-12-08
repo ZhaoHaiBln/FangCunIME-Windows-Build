@@ -724,6 +724,12 @@
   box-shadow: none;
 }
 
+:root[data-ime-theme] .cand-window[data-local-skin] .cand-pill.is-selected[data-has-selection-image] {
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+
 :root[data-ime-theme] .cand-window:not([data-local-skin]) .cand-pill.is-selected {
   background: linear-gradient(180deg, #E8481E 0%, #CC350E 100%);
   color: #FFFFFF;

@@ -263,7 +263,8 @@ void CandidateWindow::setCustomSkin(const std::filesystem::path& root, const std
     skin_ = SkinPreset::SystemDefault;
     customSkin_.reset(); builtinSkin_.reset(); builtinId_.clear(); builtinHash_.clear(); releaseCustomBitmaps();
     if (!id.empty() && !customCache_) customCache_ = std::make_unique<CustomSkinCache>();
-    if (customCache_) customCache_->request(hwnd_, root, id, hash, dark, false);
+    const bool decodeArtwork = !id.empty() && !usesDesktopCandidateStyle(id);
+    if (customCache_) customCache_->request(hwnd_, root, id, hash, dark, decodeArtwork);
     if (hwnd_) {
         if (id.empty()) {
             recomputeHeaderBudget(); recalculateSize();
@@ -926,6 +927,13 @@ void CandidateWindow::onPaint() {
     candidateRects_.clear();
     candidateIndices_.clear();
     prevPageRect_ = nextPageRect_ = settingsRect_ = RECT{};
+    const auto hasCustomImage = [&](skin::ImageRole imageRole) {
+        if (!customSkin_) return false;
+        const auto idx = static_cast<size_t>(imageRole);
+        return customBitmaps_[idx] != nullptr &&
+               customSkin_->theme().images[idx].has_value() &&
+               customSkin_->pixels[idx] != nullptr;
+    };
     renderTarget_->BeginDraw();
     renderTarget_->SetTransform(D2D1::Matrix3x2F::Identity());
     renderTarget_->Clear(toD2DColor(background));
@@ -933,6 +941,8 @@ void CandidateWindow::onPaint() {
     if (!custom) {
         fillVerticalGradient(D2D1::RoundedRect(rect(0.0f, 0.0f, w, h), outerRadius, outerRadius),
             backgroundTop, backgroundBottom);
+    } else if (hasCustomImage(skin::ImageRole::Candidates)) {
+        drawCustomImage(skin::ImageRole::Candidates, rect(0.0f, 0.0f, w, h));
     }
     ID2D1SolidColorBrush* brush = nullptr;
     renderTarget_->CreateSolidColorBrush(toD2DColor(ink), &brush);
@@ -950,7 +960,9 @@ void CandidateWindow::onPaint() {
         if (toastActive_ && composing_.empty()) {
             const auto chip = rect(left + 1.0f, top, left + 33.0f, bottom);
             const auto chipRounded = D2D1::RoundedRect(chip, (chip.bottom - chip.top) * 0.5f, (chip.bottom - chip.top) * 0.5f);
-            if (custom || !fillVerticalGradient(chipRounded, selectionTop, selectionBottom)) {
+            if (custom && hasCustomImage(skin::ImageRole::Selection)) {
+                drawCustomImage(skin::ImageRole::Selection, chip);
+            } else if (custom || !fillVerticalGradient(chipRounded, selectionTop, selectionBottom)) {
                 brush->SetColor(toD2DColor(selection));
                 renderTarget_->FillRoundedRectangle(chipRounded, brush);
             }
@@ -990,17 +1002,21 @@ void CandidateWindow::onPaint() {
                 const bool active = !pending_ && static_cast<int>(index) == selectedIndex_;
                 const bool hover = !pending_ && static_cast<int>(index) == hoveredCandidate_;
                 if (active) {
-                    const auto pill = D2D1::RoundedRect(cell, kStockCandidateRadiusDp, kStockCandidateRadiusDp);
-                    if (custom || !fillVerticalGradient(pill, selectionTop, selectionBottom)) {
-                        brush->SetColor(toD2DColor(selection));
-                        renderTarget_->FillRoundedRectangle(pill, brush);
-                    }
-                    if (!custom) {
-                        brush->SetColor(toD2DColor(color(0x36FFFFFF)));
-                        renderTarget_->DrawRoundedRectangle(
-                            D2D1::RoundedRect(rect(cell.left + 0.5f, cell.top + 0.5f, cell.right - 0.5f, cell.bottom - 0.5f),
-                                kStockCandidateRadiusDp, kStockCandidateRadiusDp),
-                            brush, 1.0f);
+                    if (custom && hasCustomImage(skin::ImageRole::Selection)) {
+                        drawCustomImage(skin::ImageRole::Selection, cell);
+                    } else {
+                        const auto pill = D2D1::RoundedRect(cell, kStockCandidateRadiusDp, kStockCandidateRadiusDp);
+                        if (custom || !fillVerticalGradient(pill, selectionTop, selectionBottom)) {
+                            brush->SetColor(toD2DColor(selection));
+                            renderTarget_->FillRoundedRectangle(pill, brush);
+                        }
+                        if (!custom) {
+                            brush->SetColor(toD2DColor(color(0x36FFFFFF)));
+                            renderTarget_->DrawRoundedRectangle(
+                                D2D1::RoundedRect(rect(cell.left + 0.5f, cell.top + 0.5f, cell.right - 0.5f, cell.bottom - 0.5f),
+                                    kStockCandidateRadiusDp, kStockCandidateRadiusDp),
+                                brush, 1.0f);
+                        }
                     }
                 } else if (hover) {
                     brush->SetColor(toD2DColor(ColorArgb::lerp(background, ink, darkMode_ ? 0.11f : 0.06f)));
