@@ -93,6 +93,7 @@ function clearTarget(target: HTMLElement): void {
   ownedVariables.forEach(name => target.style.removeProperty(name));
   delete target.dataset.localSkin;
   delete target.dataset.hasSelectionImage;
+  if (target.dataset.decorationReserve) { target.style.removeProperty("padding-right"); delete target.dataset.decorationReserve; }
   target.querySelectorAll<HTMLElement>(":scope > .fc-skin-image").forEach(layer => layer.remove());
   target.classList.remove("fc-skin-surface"); observer.unobserve(target); decorated.delete(target);
 }
@@ -137,6 +138,11 @@ function imageRole(target: HTMLElement, active: ActivePack, tone: Tone, role: Ro
     layer.style.borderImageSlice = `${top} ${right} ${bottom} ${left} fill`; layer.style.borderImageRepeat = "stretch";
     layer.dataset.insets = descriptor.insets.join(","); layer.dataset.assetScale = String(active.manifest.assetScale);
     fitSlices(layer, target, layer.dataset.insets, active.manifest.assetScale); observer.observe(target);
+    // Same rule as the native window: a wider right cap is a fixed decoration slot.
+    if (role === "candidates" && right > left) {
+      target.dataset.decorationReserve = "true";
+      target.style.paddingRight = `${5 + (right - left) / active.manifest.assetScale}px`;
+    }
   } else {
     layer.style.backgroundImage = `url(${JSON.stringify(url)})`;
     layer.style.backgroundRepeat = descriptor.scale === "tile" ? "repeat" : "no-repeat";

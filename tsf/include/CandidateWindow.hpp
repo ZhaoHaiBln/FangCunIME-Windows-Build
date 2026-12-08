@@ -156,6 +156,7 @@ private:
     float headerHeightDp_ = 64.0f;
     float codeHeightDp_ = 19.0f;
     float candidateHeightDp_ = 40.0f;
+    float decorationTrailingDp_ = 0.0f;
     int lastBudgetFirstSize_ = -1;
     UINT lastBudgetDpi_ = 0;
     // Static font-family views are part of the measured budget identity. A

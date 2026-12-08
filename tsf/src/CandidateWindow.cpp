@@ -543,6 +543,7 @@ void CandidateWindow::recalculateSize() {
 
     if (toastActive_ && composing_.empty()) {
         pageStarts_.clear();
+        decorationTrailingDp_ = 0.0f;
         int newW = static_cast<int>(std::ceil(dpToPx(108.0f)));
         int newH = static_cast<int>(std::ceil(dpToPx(40.0f)));
         if (newW != width_ || newH != height_) {
@@ -579,6 +580,18 @@ void CandidateWindow::recalculateSize() {
     const float pagerSlotWidth = kDesktopPagerButtonWidth * 2.0f + 6.0f;
     const float candidatePadding = 12.0f + kDesktopCandidateIndexWidth + kCandidateTrailingPadding;
     const float cellMinimum = 40.0f + std::max(16.0f, textSize) + 2.0f;
+    const float rowHeight = std::max(34.0f, candidateHeightDp_ + 4.0f);
+    // Skin decorations in a wide right cap (e.g. a portrait badge) stay visible.
+    decorationTrailingDp_ = 0.0f;
+    if (customSkin_) {
+        const auto index = static_cast<size_t>(skin::ImageRole::Candidates);
+        const auto& spec = customSkin_->theme().images[index]; const auto& image = customSkin_->pixels[index];
+        if (spec && image) {
+            decorationTrailingDp_ = std::min(maximumWidth * 0.25f, skin::trailingDecorationDp(
+                *spec, image->width, image->height, customSkin_->spec.assetScale, rowHeight + padding));
+        }
+    }
+    maximumWidth = std::max(160.0f, maximumWidth - decorationTrailingDp_);
     const size_t maxPerPage = compactCandidatePageSize(preferredPageSize_, maximumWidth, textSize);
     std::vector<float> measuredWidths;
     measuredWidths.reserve(candidates_.size());
@@ -609,8 +622,7 @@ void CandidateWindow::recalculateSize() {
     }
     const float fittedWidth = std::clamp(contentWidth, 80.0f, maximumWidth - padding);
     fitCompactCandidateWidths(horizontalCellWidths_, fittedWidth - pagerWidth, cellMinimum);
-    const float rowHeight = std::max(34.0f, candidateHeightDp_ + 4.0f);
-    const int newW = static_cast<int>(std::ceil(dpToPx(fittedWidth + padding)));
+    const int newW = static_cast<int>(std::ceil(dpToPx(fittedWidth + padding + decorationTrailingDp_)));
     const int newH = static_cast<int>(std::ceil(dpToPx(rowHeight + padding)));
     if (newW != width_ || newH != height_) {
         width_ = newW;
@@ -900,7 +912,7 @@ void CandidateWindow::onPaint() {
     };
     const float w = width_ * 96.0f / dpi_, h = height_ * 96.0f / dpi_;
     const float inset = kStripBorder + kStripPadding;
-    const float left = inset, right = w - inset, top = inset, bottom = h - inset;
+    const float left = inset, right = w - inset - decorationTrailingDp_, top = inset, bottom = h - inset;
     const auto rect = [](float l, float t, float r, float b) { return D2D1::RectF(l, t, r, b); };
     const auto fillVerticalGradient = [&](const D2D1_ROUNDED_RECT& roundedRect, ColorArgb topColor, ColorArgb bottomColor) {
         const D2D1_GRADIENT_STOP stops[] = {

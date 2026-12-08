@@ -46,6 +46,12 @@ int main(){
     slices=imageSlices(image,120,90,3,5,3);CHECK(!slices.empty(),"Tiny destinations scale their borders instead of overflowing");
     for(const auto& s:slices)CHECK(s.dl>=0&&s.dt>=0&&s.dr<=5.0001&&s.db<=3.0001&&s.dr>s.dl&&s.db>s.dt,"Every tiny edge stays inside destination");
     image.insets={70,0,50,0};CHECK(imageSlices(image,120,90,3,100,20).empty(),"Invalid nine-slice center cannot divide by zero");
+    image.insets={42,108,162,108};
+    CHECK(std::abs(trailingDecorationDp(image,420,222,3,72)-40)<.001,"Wide right cap reserves its extra width as a decoration slot");
+    CHECK(std::abs(trailingDecorationDp(image,420,222,3,36)-20)<.001,"Decoration slot shrinks with the same uniform nine-slice scale");
+    image.insets={36,36,36,36};CHECK(trailingDecorationDp(image,420,222,3,72)==0,"Symmetric caps reserve nothing");
+    image.insets={42,108,162,108};image.scale=ImageScale::Stretch;CHECK(trailingDecorationDp(image,420,222,3,72)==0,"Only nine-slice art declares a decoration slot");
+    image.scale=ImageScale::NineSlice;image.insets={70,0,50,0};
     image.scale=ImageScale::Contain;slices=imageSlices(image,100,50,1,100,100);CHECK(slices.size()==1&&slices[0].dt==25&&slices[0].db==75,"Contain centers without distorting aspect ratio");
     image.scale=ImageScale::Tile;slices=imageSlices(image,30,30,3,15,15);CHECK(slices.size()==4&&slices.back().sr==15&&slices.back().dr==15,"Tile crops partial source at natural dp size");
     CHECK(imageSlices(image,1,1,4,10000,10000).empty(),"Pathological tile count cannot block a paint frame");

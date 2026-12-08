@@ -144,6 +144,16 @@ inline std::vector<ImageSlice> imageSlices(const ImageSpec& spec,uint32_t width,
     }
     return out;
 }
+// A nine-slice whose right cap is wider than its left cap carries a fixed
+// decoration (badge, mascot). Desktop strips reserve that extra width so text
+// and pager buttons never cover it. Uses the same uniform shrink as imageSlices.
+inline float trailingDecorationDp(const ImageSpec& spec,uint32_t width,uint32_t height,int assetScale,float dh) {
+    if(spec.scale!=ImageScale::NineSlice||!width||!height||assetScale<1||assetScale>4||!std::isfinite(dh)||dh<=0)return 0.f;
+    const auto& n=spec.insets;if(n[0]+n[2]>=width||n[1]+n[3]>=height||n[2]<=n[0])return 0.f;
+    const float t=n[1]/static_cast<float>(assetScale),b=n[3]/static_cast<float>(assetScale);
+    const float k=std::min(1.f,t+b>0?dh/(t+b):1.f);
+    return (n[2]-n[0])/static_cast<float>(assetScale)*k;
+}
 inline SharpIme::WinPalette palette(const Theme& t) {
     auto c=[&](ColorRole role){auto v=t.color(role);return (uint32_t(v.a)<<24)|(uint32_t(v.r)<<16)|(uint32_t(v.g)<<8)|v.b;};
     return {c(ColorRole::CandidateBackground),c(ColorRole::Toolbar),c(ColorRole::Border),c(ColorRole::Border),c(ColorRole::CandidateText),c(ColorRole::Muted),c(ColorRole::Accent),c(ColorRole::OnAccent),c(ColorRole::Selection),c(ColorRole::OnSelection),c(ColorRole::Border)};
