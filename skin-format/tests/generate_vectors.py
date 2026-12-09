@@ -199,7 +199,7 @@ def make_vectors():
     add("manifest_invalid_utf8", sdk.archive_bytes({**files, "manifest.json": raw + b"\xff"}), False, "Invalid UTF-8 cannot be replaced silently")
     invalid_surrogate = raw.replace('"name":"皮肤制作模板"'.encode("utf-8"), b'"name":"\\ud800"', 1)
     add("manifest_unicode_surrogate", sdk.archive_bytes({**files, "manifest.json": invalid_surrogate}), False, "Unpaired Unicode surrogates are not valid display text")
-    add("manifest_unknown_role", sdk.archive_bytes(base_files(with_image(role="keySpace"))), False, "Image role names are fixed")
+    add("manifest_unknown_role", sdk.archive_bytes(base_files(with_image(role="keyEmoji"))), False, "Image role names are fixed")
     add("manifest_boolean_insets", sdk.archive_bytes(base_files(with_image(insets=(True, 0, 0, 0)))), False, "Insets cannot contain booleans")
     add("manifest_float_insets", sdk.archive_bytes(base_files(with_image(insets=(1.0, 0, 0, 0)))), False, "Insets require integer tokens")
     add("manifest_non_slice_insets", sdk.archive_bytes(base_files(with_image(scale="stretch"))), False, "Only nineSlice accepts nonzero insets")

@@ -63,16 +63,16 @@
       "file": "valid_shared_image.fcskin",
       "valid": true,
       "reason": "One image can supply all roles and both modes without duplicate pixel charges",
-      "sha256": "1d787138977826cd21c81eafc5144047722682020ee5929aebc7fcea3c8388e6",
-      "bytes": 931
+      "sha256": "d33e39b9748227d2d85a468c0bea9f0c3387c729b175f0421ccce80c16bd197f",
+      "bytes": 949
     },
     {
       "name": "valid_directories_and_all_roles",
       "file": "valid_directories_and_all_roles.fcskin",
       "valid": true,
       "reason": "Declared parent directories and every scale/role",
-      "sha256": "3444da4650f6956b5049d5a52379713539c3282ba335a9eb15783c1ed4f64367",
-      "bytes": 1550
+      "sha256": "410508fbfb3c6e2a1b83381f74b09353be51028799d8b09417c20a993e20c8b7",
+      "bytes": 1588
     },
     {
       "name": "valid_64_entries",
@@ -327,8 +327,8 @@
       "file": "manifest_unknown_role.fcskin",
       "valid": false,
       "reason": "Image role names are fixed",
-      "sha256": "00b7cac39f5877255519e93de53bcf272d030de055538678e279631632f2f319",
-      "bytes": 885
+      "sha256": "a958afb88e9827a94faa0b5ac08842eeaa470fc6dd6186f11c50cea0bc12b53a",
+      "bytes": 897
     },
     {
       "name": "manifest_boolean_insets",

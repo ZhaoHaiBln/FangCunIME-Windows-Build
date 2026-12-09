@@ -31,7 +31,7 @@ pub const COLORS: [&str; 18] = [
     "functionText",
     "codeText",
 ];
-pub const IMAGE_ROLES: [&str; 8] = [
+pub const IMAGE_ROLES: [&str; 9] = [
     "deck",
     "toolbar",
     "code",
@@ -40,6 +40,7 @@ pub const IMAGE_ROLES: [&str; 8] = [
     "keyNormal",
     "keyFunction",
     "keyAction",
+    "keySpace",
 ];
 const INVALID: &str = "皮肤包格式不正确，请使用方寸 .fcskin v1 皮肤包";
 
@@ -640,6 +641,10 @@ pub fn resolved_ini(pack: &ValidatedPack) -> Result<String, String> {
             result.push_str(&format!("{mode}_glow_{index}={value}\n"));
         }
         for (role, image) in &theme.images {
+            // Phone-only art: the desktop has no space key and its native parser rejects unknown fields.
+            if role == "keySpace" {
+                continue;
+            }
             let role = snake(role);
             result.push_str(&format!("{mode}_image_{role}={}\n{mode}_scale_{role}={}\n{mode}_insets_{role}={},{},{},{}\n", image.file, image.scale, image.insets[0], image.insets[1], image.insets[2], image.insets[3]));
         }

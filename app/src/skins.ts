@@ -205,7 +205,8 @@ function applyActive(): void {
   // legacy third-party package artwork outside the three agreed desktop skins.
   if (!desktop) {
     decorate(".win-shell,.altv-popup", active, tone, "deck");
-    decorate(".sidebar,.floating-statusbar,.workspace-footer", active, tone, "toolbar");
+    // A "contain" toolbar image is the phone header sticker, not a desktop bar texture.
+    if (active.manifest.themes[tone].images?.toolbar?.scale !== "contain") decorate(".sidebar,.floating-statusbar,.workspace-footer", active, tone, "toolbar");
   }
   previews.forEach(preview => {
     const previewTone: Tone = preview.dataset.imeMode === "dark" ? "dark" : "light";

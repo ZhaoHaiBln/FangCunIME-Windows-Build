@@ -57,6 +57,10 @@ fn installed_files_and_native_ini_retain_every_valid_shared_pack_without_wire_on
         );
         let ini = resolved_ini(&pack).unwrap();
         assert!(ini.len() <= 16 * 1024 && !ini.contains('\r'));
+        assert!(
+            !ini.contains("key_space"),
+            "phone-only keySpace art must stay out of the strict native ini"
+        );
         assert!(ini.contains(&format!("id={}\n", pack.manifest.id)));
         for mode in ["light", "dark"] {
             for key in COLORS {

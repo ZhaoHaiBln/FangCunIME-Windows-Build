@@ -314,6 +314,9 @@
             },
             "keyAction": {
               "$ref": "#/$defs/image"
+            },
+            "keySpace": {
+              "$ref": "#/$defs/image"
             }
           }
         }

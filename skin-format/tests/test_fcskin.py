@@ -70,7 +70,7 @@ class SharedVectorTest(unittest.TestCase):
         image_roles = schema["$defs"]["theme"]["properties"]["images"]
         self.assertFalse(image_roles["additionalProperties"])
         self.assertEqual(set(image_roles["properties"]), set(sdk.CONTRACT["imageRoles"]))
-        self.assertEqual(len(image_roles["properties"]), 8)
+        self.assertEqual(len(image_roles["properties"]), 9)
         themes = schema["properties"]["themes"]
         self.assertEqual(themes["required"], ["light", "dark"])
         self.assertFalse(themes["additionalProperties"])
