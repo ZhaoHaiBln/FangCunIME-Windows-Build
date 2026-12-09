@@ -102,6 +102,7 @@ private:
     void rebuildCustomBitmaps();
     void releaseCustomBitmaps();
     void drawCustomImage(skin::ImageRole role, D2D1_RECT_F bounds);
+    bool customImageEdgeColors(skin::ImageRole role, ColorArgb& top, ColorArgb& bottom) const;
 
     HWND hwnd_ = nullptr;
     std::unique_ptr<CustomSkinCache> customCache_;

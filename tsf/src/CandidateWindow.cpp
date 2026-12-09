@@ -345,13 +345,37 @@ void CandidateWindow::drawCustomImage(skin::ImageRole role, D2D1_RECT_F bounds) 
         return;
     }
     const auto slices = skin::imageSlices(*spec, image->width, image->height, customSkin_->spec.assetScale, bounds.right - bounds.left, bounds.bottom - bounds.top);
+    // Nine-slice pieces must share whole device-pixel edges. Fractional edges get
+    // antialiased coverage on both neighbours and show up as light seam lines.
+    const float scale = dpi_ / 96.0f;
+    const auto snap = [scale](float dip) { return std::round(dip * scale) / scale; };
+    const auto previousMode = renderTarget_->GetAntialiasMode();
+    renderTarget_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
     renderTarget_->PushAxisAlignedClip(bounds, D2D1_ANTIALIAS_MODE_ALIASED);
     for (const auto& slice : slices) {
         const auto source = D2D1::RectF(slice.sl, slice.st, slice.sr, slice.sb);
-        const auto destination = D2D1::RectF(bounds.left + slice.dl, bounds.top + slice.dt, bounds.left + slice.dr, bounds.top + slice.db);
+        const auto destination = D2D1::RectF(snap(bounds.left + slice.dl), snap(bounds.top + slice.dt),
+                                             snap(bounds.left + slice.dr), snap(bounds.top + slice.db));
+        if (destination.right <= destination.left || destination.bottom <= destination.top) continue;
         renderTarget_->DrawBitmap(bitmap, &destination, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &source);
     }
     renderTarget_->PopAxisAlignedClip();
+    renderTarget_->SetAntialiasMode(previousMode);
+}
+bool CandidateWindow::customImageEdgeColors(skin::ImageRole role, ColorArgb& top, ColorArgb& bottom) const {
+    if (!customSkin_) return false;
+    const auto index = static_cast<size_t>(role);
+    const auto& spec = customSkin_->theme().images[index]; const auto& image = customSkin_->pixels[index];
+    if (!spec || !image || image->width < 4 || image->height < 4) return false;
+    // Sample the opaque body just inside the left corner column, near the top and bottom.
+    const uint32_t x = std::min(image->width - 1, std::max<uint32_t>(spec->insets[0], 1));
+    const auto read = [&](uint32_t y, ColorArgb& out) {
+        const uint8_t* p = image->bgra.data() + (static_cast<size_t>(y) * image->width + x) * 4;
+        if (p[3] < 250) return false;
+        out = ColorArgb{0xFF, p[2], p[1], p[0]};
+        return true;
+    };
+    return read(image->height / 8, top) && read(image->height - 1 - image->height / 8, bottom);
 }
 
 void CandidateWindow::update(
@@ -954,6 +978,11 @@ void CandidateWindow::onPaint() {
         fillVerticalGradient(D2D1::RoundedRect(rect(0.0f, 0.0f, w, h), outerRadius, outerRadius),
             backgroundTop, backgroundBottom);
     } else if (hasCustomImage(skin::ImageRole::Candidates)) {
+        // Art scaled to a short window gets smaller corners than the 16dp window
+        // outline; paint the outline shape in the art's own edge colours first.
+        ColorArgb edgeTop, edgeBottom;
+        if (customImageEdgeColors(skin::ImageRole::Candidates, edgeTop, edgeBottom))
+            fillVerticalGradient(D2D1::RoundedRect(rect(0.0f, 0.0f, w, h), outerRadius, outerRadius), edgeTop, edgeBottom);
         drawCustomImage(skin::ImageRole::Candidates, rect(0.0f, 0.0f, w, h));
     }
     ID2D1SolidColorBrush* brush = nullptr;

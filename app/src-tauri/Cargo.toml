@@ -1,6 +1,6 @@
 [package]
 name = "fangcun-settings"
-version = "0.7.4"
+version = "0.7.5"
 description = "FangCun IME Settings & Clipboard Companion"
 authors = ["FangCunIME"]
 edition = "2021"
