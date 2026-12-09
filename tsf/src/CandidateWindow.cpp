@@ -20,17 +20,21 @@ constexpr float kStockWindowRadiusDp = 16.0f;
 constexpr float kStockCandidateRadiusDp = 11.0f;
 
 // Runtime lookup keeps Windows 10 support and adds no new DLL dependency.
-void preferRoundedCandidateWindow(HWND window) {
+// Windows 11 rounds the frame itself (8px, antialiased, with shadow). When it
+// accepts, the window drops its own GDI region and draws at the same radius with
+// the system border hidden, so only one outline is visible.
+constexpr float kSystemWindowRadiusDp = 8.0f;
+bool preferRoundedCandidateWindow(HWND window) {
     using SetAttribute = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
     static const auto setAttribute = []() -> SetAttribute {
         const auto module = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         return module ? reinterpret_cast<SetAttribute>(GetProcAddress(module, "DwmSetWindowAttribute")) : nullptr;
     }();
-    if (window && setAttribute) {
-        constexpr DWORD cornerPreference = 33;
-        constexpr DWORD rounded = 2;
-        setAttribute(window, cornerPreference, &rounded, sizeof(rounded));
-    }
+    if (!window || !setAttribute) return false;
+    constexpr DWORD cornerPreference = 33, borderColor = 34;
+    constexpr DWORD rounded = 2, noBorder = 0xFFFFFFFE;
+    if (FAILED(setAttribute(window, cornerPreference, &rounded, sizeof(rounded)))) return false;
+    return SUCCEEDED(setAttribute(window, borderColor, &noBorder, sizeof(noBorder)));
 }
 
 template <typename T>
@@ -224,7 +228,7 @@ bool CandidateWindow::create(HWND parentOwner) {
         this);
 
     if (!hwnd_) return false;
-    preferRoundedCandidateWindow(hwnd_);
+    systemRounded_ = preferRoundedCandidateWindow(hwnd_);
     dpi_ = queryDpiForWindow(hwnd_);
     recomputeHeaderBudget();
     recalculateSize();
@@ -663,10 +667,14 @@ void CandidateWindow::recalculateSize() {
 
 void CandidateWindow::updateWindowRegion() {
     if (!hwnd_) return;
+    systemRounded_ = preferRoundedCandidateWindow(hwnd_);
+    if (systemRounded_ && !toastActive_) {
+        SetWindowRgn(hwnd_, nullptr, TRUE);
+        return;
+    }
     const int radius = toastActive_ ? height_ / 2 : static_cast<int>(std::lround(dpToPx(kStockWindowRadiusDp)));
     HRGN region = CreateRoundRectRgn(0, 0, width_ + 1, height_ + 1, radius * 2, radius * 2);
     if (region && !SetWindowRgn(hwnd_, region, TRUE)) DeleteObject(region);
-    preferRoundedCandidateWindow(hwnd_);
 }
 
 void CandidateWindow::moveNearCaret(const RECT& caretRect) {
@@ -973,7 +981,7 @@ void CandidateWindow::onPaint() {
     renderTarget_->BeginDraw();
     renderTarget_->SetTransform(D2D1::Matrix3x2F::Identity());
     renderTarget_->Clear(toD2DColor(background));
-    const float outerRadius = toastActive_ ? (h - 1.0f) * 0.5f : kStockWindowRadiusDp;
+    const float outerRadius = toastActive_ ? (h - 1.0f) * 0.5f : systemRounded_ ? kSystemWindowRadiusDp : kStockWindowRadiusDp;
     if (!custom) {
         fillVerticalGradient(D2D1::RoundedRect(rect(0.0f, 0.0f, w, h), outerRadius, outerRadius),
             backgroundTop, backgroundBottom);

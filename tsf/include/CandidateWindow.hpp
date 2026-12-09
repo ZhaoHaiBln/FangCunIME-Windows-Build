@@ -152,6 +152,7 @@ private:
     bool toastEnglish_ = false;
 
     UINT dpi_ = 96;
+    bool systemRounded_ = false;
     int width_ = 360;
     int height_ = 68;
     float headerHeightDp_ = 64.0f;
