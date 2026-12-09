@@ -25,6 +25,8 @@ struct CandidateWindowTestAccess {
     static int height(const CandidateWindow& window) { return window.height_; }
     static bool singleRow(const CandidateWindow& window) { return window.layout_ == CandidateLayout::SingleRow; }
     static bool roundedPlate(const CandidateWindow& window) {
+        // Windows 11 rounds the frame itself; older systems keep the GDI region.
+        if (window.systemRounded_) return true;
         const HRGN region = CreateRectRgn(0, 0, 0, 0);
         if (!region) return false;
         const bool rounded = GetWindowRgn(window.hwnd_, region) != ERROR &&
