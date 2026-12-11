@@ -4,11 +4,37 @@
 #include <zlib.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <fstream>
+#include <random>
+#include <string>
+#include <thread>
 #include <unordered_set>
 
 namespace fangcun {
+
+namespace {
+// Every host process loads its own engine, so two processes can build the same
+// dictionary at once. A per-writer temp name keeps them from writing into one file.
+std::filesystem::path uniqueTempPath(const std::filesystem::path& target) {
+    static thread_local std::mt19937_64 rng{std::random_device{}() ^
+        static_cast<uint64_t>(std::chrono::high_resolution_clock::now().time_since_epoch().count())};
+    auto tmp = target;
+    tmp += ".tmp." + std::to_string(rng());
+    return tmp;
+}
+// Publish a finished temp file. If another writer already published a copy,
+// keep theirs (it may be open) and let the caller validate it.
+bool publishTemp(const std::filesystem::path& tmp, const std::filesystem::path& target) {
+    std::error_code ec;
+    std::filesystem::rename(tmp, target, ec);
+    if (!ec) return true;
+    std::filesystem::remove(tmp, ec);
+    return std::filesystem::exists(target);
+}
+}  // namespace
+
 
 namespace {
 
@@ -247,8 +273,7 @@ bool DictionaryRepository::decompressGzip(
 
     std::error_code ec;
     std::filesystem::create_directories(dst.parent_path(), ec);
-    auto tmp = dst;
-    tmp += ".tmp";
+    const auto tmp = uniqueTempPath(dst);
 
     std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
     if (!out.is_open()) {
@@ -284,12 +309,7 @@ bool DictionaryRepository::decompressGzip(
         std::filesystem::remove(tmp, ec);
         return false;
     }
-    std::filesystem::rename(tmp, dst, ec);
-    if (ec) {
-        std::filesystem::remove(tmp, ec);
-        return false;
-    }
-    return true;
+    return publishTemp(tmp, dst);
 }
 
 sqlite3* DictionaryRepository::database(InputScheme scheme, const std::atomic<bool>* cancelFlag) {
@@ -325,11 +345,10 @@ sqlite3* DictionaryRepository::database(InputScheme scheme, const std::atomic<bo
         if (flypy) {
             std::filesystem::path src = assetDir_ / "dict.db";
             if (std::filesystem::exists(src)) {
-                std::filesystem::path tmp = target;
-                tmp += ".tmp";
-                if (std::filesystem::copy_file(src, tmp, std::filesystem::copy_options::overwrite_existing, ec)) {
-                    std::filesystem::rename(tmp, target, ec);
-                    if (!ec) db = openReadOnly(target);
+                const auto tmp = uniqueTempPath(target);
+                if (std::filesystem::copy_file(src, tmp, std::filesystem::copy_options::overwrite_existing, ec) &&
+                    publishTemp(tmp, target)) {
+                    db = openReadOnly(target);
                 }
                 std::filesystem::remove(tmp, ec);
             }

@@ -282,7 +282,7 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* ptim, TfClientId tid, DWORD d
     engine_ = std::make_unique<FangCunEngine>(
         SettingsStore::getAssetDirectory(),
         SettingsStore::getDataDirectory());
-    engine_->prepare(settings_.scheme);
+    engine_->prepareAsync(settings_.scheme);
 
     createMessageWindow();
 
@@ -361,12 +361,13 @@ STDMETHODIMP TextService::Deactivate() {
         candidateWindow_->destroy();
         candidateWindow_.reset();
     }
-    destroyMessageWindow();
-    keyHandler_.reset();
+    // Stop the query worker before its completion callback's target window goes away.
     if (engine_) {
         engine_->close();
         engine_.reset();
     }
+    destroyMessageWindow();
+    keyHandler_.reset();
     if (composition_) {
         composition_->Release();
         composition_ = nullptr;
@@ -656,7 +657,7 @@ void TextService::applySettings(const AppSettings& newSettings) {
     if (settings_.shiftToggleEnglish != newSettings.shiftToggleEnglish) shiftTap_.reset();
     settings_ = newSettings;
     if (engine_ && schemeChanged) {
-        engine_->prepare(settings_.scheme);
+        engine_->prepareAsync(settings_.scheme);
     }
     if (keyHandler_) {
         keyHandler_->setScheme(settings_.scheme);

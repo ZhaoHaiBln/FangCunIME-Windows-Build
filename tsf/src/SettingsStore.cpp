@@ -19,7 +19,11 @@ namespace fangcun::tsf {
 std::filesystem::path SettingsStore::getDllDirectory() {
     wchar_t path[MAX_PATH] = {};
     if (GetModuleFileNameW(g_hInstance, path, MAX_PATH) > 0) {
-        return std::filesystem::path(path).parent_path();
+        auto dir = std::filesystem::path(path).parent_path();
+        // The 32-bit module (for 32-bit hosts such as WPS) lives in {app}\x86 and
+        // shares the install root's assets and companion executable.
+        if (_wcsicmp(dir.filename().c_str(), L"x86") == 0) return dir.parent_path();
+        return dir;
     }
     return std::filesystem::current_path();
 }

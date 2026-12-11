@@ -67,11 +67,27 @@ jobs:
           cargo test --release --lib skin_pack::tests -- --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # 32-bit hosts (WPS, many older desktop apps) can only load a 32-bit TSF
+      # module. Built last so the x86 compiler environment cannot leak into the
+      # x64 Rust/Tauri steps above.
+      - name: Setup MSVC x86 Developer Environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+
+      - name: Build and test 32-bit TSF module
+        run: |
+          cmake -S . -B build-x86 -G Ninja -DCMAKE_BUILD_TYPE=Release -DFANGCUN_BUILD_TSF=ON -DFANGCUN_BUILD_TESTS=ON
+          cmake --build build-x86
+          ctest --test-dir build-x86 --output-on-failure
+
       - name: Stage Windows Bundle
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist/assets, dist/installer, out | Out-Null
           Copy-Item build-x64/FangCunTSF.dll dist/
+          New-Item -ItemType Directory -Force -Path dist/x86 | Out-Null
+          Copy-Item build-x86/FangCunTSF.dll dist/x86/
           $settingsExe = "app/src-tauri/target/release/FangCunSettings.exe"
           if (Test-Path $settingsExe) {
             Copy-Item $settingsExe dist/FangCunSettings.exe
@@ -108,7 +124,7 @@ jobs:
       - name: Verify installer icon resources
         shell: pwsh
         run: |
-          python installer/verify-brand-resources.py --ico tsf/res/fangcun.ico --setup out/FangCunIME-0.7.6-win64-setup.exe
+          python installer/verify-brand-resources.py --ico tsf/res/fangcun.ico --setup out/FangCunIME-0.7.7-win64-setup.exe
 
       - name: Verify original skin packages included in the installer
         shell: pwsh
@@ -124,8 +140,8 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: FangCunIME-0.7.6-win64-setup
-          path: out/FangCunIME-0.7.6-win64-setup.exe
+          name: FangCunIME-0.7.7-win64-setup
+          path: out/FangCunIME-0.7.7-win64-setup.exe
           if-no-files-found: error
           retention-days: 30
 
@@ -133,7 +149,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $packageName = "FangCunIME-0.7.6-win64-setup.exe"
+          $packageName = "FangCunIME-0.7.7-win64-setup.exe"
           $packageFile = Join-Path $PWD "out/$packageName"
           if (-not (Test-Path -LiteralPath $packageFile -PathType Leaf)) {
             throw "Expected setup EXE does not exist"

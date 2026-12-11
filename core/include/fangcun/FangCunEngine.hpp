@@ -53,6 +53,9 @@ public:
     void cancelPendingQueries();
 
     void prepare(InputScheme scheme);
+    // Open (and on first use build) the dictionary on the worker thread so the
+    // host application's UI thread never waits for it.
+    void prepareAsync(InputScheme scheme);
     void learn(std::string_view text);
     void clearLearning();
     // Refresh caches after companion edits; this never clears or rewrites durable user data.
@@ -91,6 +94,8 @@ private:
     std::mutex workerMutex_;
     std::condition_variable workerCv_;
     bool hasPendingTask_ = false;
+    bool hasWarmup_ = false;
+    InputScheme warmupScheme_ = InputScheme::Flypy;
     PendingTask pendingTask_;
     std::shared_ptr<std::atomic<bool>> currentCancelFlag_;
     std::thread workerThread_;

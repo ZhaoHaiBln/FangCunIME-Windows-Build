@@ -162,6 +162,19 @@ int main() {
         engine.close();
     }
 
+    // Background warm-up: activation returns at once, queries still work, and
+    // closing during a warm-up neither hangs nor crashes.
+    {
+        FangCunEngine warm(assetDir, tempDataDir);
+        warm.prepareAsync(InputScheme::Flypy);
+        const auto warmed = warm.candidates("ulpb", InputScheme::Flypy, false);
+        FC_ASSERT(containsText(warmed, "双拼"), "Queries must work while or after the background warm-up runs");
+        warm.close();
+        FangCunEngine closing(assetDir, tempDataDir);
+        closing.prepareAsync(InputScheme::Pinyin);
+        closing.close();
+    }
+
     // 2. Real Dictionary Engine tests
     {
         FangCunEngine engine(assetDir, tempDataDir);

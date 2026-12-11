@@ -141,17 +141,44 @@ void FangCunEngine::cancelPendingQueries() {
     hasPendingTask_ = false;
 }
 
+void FangCunEngine::prepareAsync(InputScheme scheme) {
+    if (closed_.load(std::memory_order_relaxed)) return;
+    {
+        std::lock_guard<std::mutex> lock(workerMutex_);
+        warmupScheme_ = scheme;
+        hasWarmup_ = true;
+    }
+    workerCv_.notify_one();
+}
+
 void FangCunEngine::workerLoop() {
     while (true) {
         PendingTask task;
+        bool warmup = false;
+        InputScheme warmScheme = InputScheme::Flypy;
         {
             std::unique_lock<std::mutex> lock(workerMutex_);
             workerCv_.wait(lock, [&] {
-                return closed_.load(std::memory_order_relaxed) || hasPendingTask_;
+                return closed_.load(std::memory_order_relaxed) || hasPendingTask_ || hasWarmup_;
             });
             if (closed_.load(std::memory_order_relaxed)) break;
-            task = std::move(pendingTask_);
-            hasPendingTask_ = false;
+            if (hasWarmup_) {
+                warmup = true;
+                warmScheme = warmupScheme_;
+                hasWarmup_ = false;
+            } else {
+                task = std::move(pendingTask_);
+                hasPendingTask_ = false;
+            }
+        }
+        if (warmup) {
+            // closed_ doubles as the cancel flag so Deactivate never waits for a full build.
+            dictionary_.prepare(warmScheme, &closed_);
+            if (!closed_.load(std::memory_order_relaxed)) {
+                std::lock_guard<std::mutex> lock(freqMutex_);
+                learningFrequenciesLocked();
+            }
+            continue;
         }
 
         if (task.generation != activeGeneration_.load(std::memory_order_acquire)) {

@@ -21,6 +21,11 @@ if (Test-Path $TargetDll) {
 } else {
     Write-Host "[1/3] 未找到已注册的 DLL，跳过注销。"
 }
+$TargetDll32 = Join-Path $InstallDir "x86\FangCunTSF.dll"
+if (Test-Path $TargetDll32) {
+    # 32-bit module is registered by the 32-bit regsvr32 under SysWOW64.
+    Start-Process -FilePath (Join-Path $env:SystemRoot "SysWOW64\regsvr32.exe") -ArgumentList "/u /s `"$TargetDll32`"" -Wait | Out-Null
+}
 
 Write-Host "[2/3] 清理安装目录: $InstallDir"
 if (Test-Path $InstallDir) {
