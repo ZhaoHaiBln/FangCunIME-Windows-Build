@@ -79,6 +79,21 @@ function startWorkbench(pane: HTMLElement): void {
   const origin = (url: string): string => { try { const value = new URL(url); return value.protocol === "https:" && !value.username && !value.password && !value.search && !value.hash ? value.origin : ""; } catch { return ""; } };
   const sameScope = (a: Route, b: Route) => a.provider === b.provider && !!origin(a.baseUrl) && origin(a.baseUrl) === origin(b.baseUrl);
   const savedKey = (role: "text" | "speech") => !!config && sameScope(route(role), config[role]) && (role === "text" ? config.textKeySaved : config.speechKeySaved) && !input("ai-clear-" + role + "-key").checked;
+  // Keep only measured level history in the UI, never a looping mock waveform.
+  const meter = el("ai-meter");
+  const bars = Array.from({length: 42}, () => {
+    const bar = document.createElement("i");
+    meter.appendChild(bar);
+    return bar;
+  });
+  const levels = new Uint8Array(bars.length);
+  function displayLevel(level: number | null): void {
+    if (level === null) levels.fill(0);
+    else { levels.copyWithin(0, 1); levels[levels.length - 1] = level; }
+    meter.setAttribute("aria-valuenow", String(level ?? 0));
+    bars.forEach((bar, index) => bar.style.transform = "scaleY(" + Math.max(.075, levels[index]! / 100) + ")");
+  }
+  displayLevel(null);
   const setState = (text: string, phase = "idle") => { el("ai-operation-state").textContent = text; el("ai-status-light").dataset.phase = phase; };
   const setError = (text: string) => { el("ai-operation-error").textContent = text; el("ai-operation-error").hidden = !text; };
   const showOutput = (text: string, caption = resultLabel) => { output = text; outputRevision++; resultLabel = caption; el("ai-result-label").textContent = caption;
@@ -104,6 +119,7 @@ function startWorkbench(pane: HTMLElement): void {
   }
   function updateCount(): void { el("ai-source-count").textContent = source.value.length + " / " + MAX_SOURCE + " 字"; }
   function refresh(): void {
+    el("ai-studio").dataset.mode = mode;
     const busy = current !== null;
     const ready = native && !!config && config.enabled && !dirty && !saving;
     const textReady = ready && !!config?.textKeySaved;
@@ -127,7 +143,7 @@ function startWorkbench(pane: HTMLElement): void {
     el("ai-meter").hidden = current?.kind !== "recording";
     el("ai-recording-note").textContent = mode === "voice"
       ? "音频在结束录音后发送至所选语音服务，结果先留在本页。"
-      : "口述会加入输入内容；结束后识别，再自动发送至文字服务处理。结果先留在本页。";
+      : "结束录音后，识别文字会加入输入内容，并一同自动发送给文字服务。结果保留在本页。";
     el("ai-source-label").textContent = { voice: "输入内容", write: "帮写要求", rewrite: "需要改写的内容", translate: "需要翻译的内容", ask: "你的问题" }[mode];
     const status = !native ? "界面预览 · AI 需在方寸桌面伴侣中使用" : !config ? "AI 组件尚未连接，请重新载入设置" : saving ? "正在保存 AI 设置…"
       : dirty ? "有未保存的 AI 设置，保存后才能开始" : !config.enabled ? "AI 默认关闭 · 需要时开启并保存" : "AI 已开启 · 文字与语音分别配置";
@@ -151,7 +167,7 @@ function startWorkbench(pane: HTMLElement): void {
     for (const node of [capture.source, capture.processor, capture.mute]) { try { node.disconnect(); } catch { /* Already disconnected. */ } }
     capture.stream.getTracks().forEach(track => track.stop());
     void capture.context.close().catch(() => {});
-    el("ai-meter").setAttribute("aria-valuenow", "0"); el("ai-meter").style.setProperty("--ai-level", "0%");
+    displayLevel(null);
   }
   function cancel(reason = "已取消，未完成内容保留在本页"): void {
     const operation = current;
@@ -305,7 +321,7 @@ function startWorkbench(pane: HTMLElement): void {
         for (let index = 0; index < length; index++) energy += samples[index]! * samples[index]!;
         activeCapture.chunks.push(samples); activeCapture.samples += length;
         const rms = Math.sqrt(energy / length); const level = Math.round(Math.max(0, Math.min(1, (20 * Math.log10(Math.max(rms, .00001)) + 60) / 60)) * 100);
-        el("ai-meter").setAttribute("aria-valuenow", String(level)); el("ai-meter").style.setProperty("--ai-level", level + "%");
+        displayLevel(level);
         if (activeCapture.samples >= Math.floor(activeCapture.rate * MAX_SECONDS)) queueMicrotask(() => { void finishRecording(operation); });
       };
       audioSource.connect(processor); processor.connect(mute); mute.connect(context.destination);

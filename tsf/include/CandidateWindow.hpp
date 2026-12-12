@@ -123,6 +123,7 @@ private:
 
     std::string composing_;
     std::string lastGlowComposing_;
+    void drawStripLight(float width, float height, const std::array<ColorArgb, 4>& palette);
     // Derived during layout updates; glow-only paints do not remeasure text.
     std::wstring visibleCode_;
     float visibleCodeWidthDp_ = 0.0f;
@@ -174,6 +175,9 @@ private:
 
     ID2D1Factory* d2dFactory_ = nullptr;
     IDWriteFactory* dwriteFactory_ = nullptr;
+    ID2D1LinearGradientBrush* edgeMask_ = nullptr;
+    std::array<ID2D1LinearGradientBrush*, 4> stripBrushes_{};
+    std::array<uint32_t, 4> stripSeeds_{};
     ID2D1HwndRenderTarget* renderTarget_ = nullptr;
     IDWriteTextFormat* codeFormat_ = nullptr;
     IDWriteTextFormat* primaryFormat_ = nullptr;

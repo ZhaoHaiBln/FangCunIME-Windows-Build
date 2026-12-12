@@ -92,8 +92,9 @@ function validActive(active: ActivePack): boolean {
 function clearTarget(target: HTMLElement): void {
   ownedVariables.forEach(name => target.style.removeProperty(name));
   delete target.dataset.localSkin;
+  delete target.dataset.glow;
   delete target.dataset.hasSelectionImage;
-  if (target.dataset.decorationReserve) { target.style.removeProperty("padding-right"); delete target.dataset.decorationReserve; }
+  if (target.dataset.decorationReserve) { target.style.removeProperty("padding-right"); target.style.removeProperty("--fc-art-reserve"); delete target.dataset.decorationReserve; }
   target.querySelectorAll<HTMLElement>(":scope > .fc-skin-image").forEach(layer => layer.remove());
   target.classList.remove("fc-skin-surface"); observer.unobserve(target); decorated.delete(target);
 }
@@ -105,6 +106,7 @@ function clearCustom(): void {
 function applyColors(target: HTMLElement, active: ActivePack, tone: Tone): void {
   const value = active.manifest.themes[tone], colors = value.colors;
   target.dataset.localSkin = active.manifest.id;
+  target.dataset.glow = value.glow.join(",");
   for (const name of colorNames) for (const variable of variables[name]) target.style.setProperty(variable, colors[name]);
   target.style.setProperty("--ime-deck", colors.background); target.style.setProperty("--ime-paper", colors.candidateBackground);
   target.style.setProperty("--ime-screen", colors.candidateBackground); target.style.setProperty("--ime-crt-code", colors.codeText);
@@ -141,6 +143,7 @@ function imageRole(target: HTMLElement, active: ActivePack, tone: Tone, role: Ro
     // Same rule as the native window: a wider right cap is a fixed decoration slot.
     if (role === "candidates" && right > left) {
       target.dataset.decorationReserve = "true";
+      target.style.setProperty("--fc-art-reserve", `${(right - left) / active.manifest.assetScale}px`);
       target.style.paddingRight = `${5 + (right - left) / active.manifest.assetScale}px`;
     }
   } else {

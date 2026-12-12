@@ -77,6 +77,9 @@ UINT queryDpiForWindow(HWND hwnd) {
 }
 
 bool isClientAreaAnimationEnabled() {
+    HIGHCONTRASTW contrast{sizeof(HIGHCONTRASTW)};
+    if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
+        (contrast.dwFlags & HCF_HIGHCONTRASTON)) return false;
     BOOL enabled = TRUE;
     if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &enabled, 0)) {
         return enabled != FALSE;
@@ -200,6 +203,8 @@ bool CandidateWindow::ensureDeviceResources() {
 
 void CandidateWindow::releaseDeviceResources() {
     releaseCustomBitmaps();
+    safeRelease(edgeMask_);
+    for (auto& brush : stripBrushes_) safeRelease(brush);
     safeRelease(renderTarget_);
 }
 
@@ -765,6 +770,7 @@ void CandidateWindow::show() {
 }
 
 void CandidateWindow::hide() {
+    lastGlowComposing_.clear();
     hoveredCandidate_ = -1;
     if (toastActive_) {
         toastActive_ = false;
@@ -910,6 +916,61 @@ void CandidateWindow::updateHover(int x, int y, bool inside) {
     }
 }
 
+// Cache the mask and the four spectral brushes for the lifetime of the D2D
+// target. Composite the strokes first, so even six rapid presses cannot pierce
+// the mask. Text, selection artwork and paging controls are drawn afterwards.
+void CandidateWindow::drawStripLight(float width, float height, const std::array<ColorArgb, 4>& palette) {
+    std::array<StripLight, TypingGlowEngine::kStripLimit> frame;
+    const size_t count = glowEngine_.stripFrame(width, frame);
+    if (!count || height <= 0) return;
+
+    const auto createBrush = [&](const D2D1_GRADIENT_STOP* stops, UINT32 length, ID2D1LinearGradientBrush** out) {
+        ID2D1GradientStopCollection* colors = nullptr;
+        if (FAILED(renderTarget_->CreateGradientStopCollection(stops, length, &colors))) return;
+        renderTarget_->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(
+            D2D1::Point2F(0, 0), D2D1::Point2F(0, height)), colors, out);
+        colors->Release();
+    };
+    if (!edgeMask_) {
+        const auto white = ColorArgb::fromHex(0xFFFFFFFF);
+        const auto alpha = [white](float a) { return toD2DColor(white.withAlpha(a)); };
+        const D2D1_GRADIENT_STOP mask[] = {
+            {0.f, alpha(.88f)}, {.09f, alpha(.53f)}, {.25f, alpha(.055f)},
+            {.75f, alpha(.055f)}, {.91f, alpha(.53f)}, {1.f, alpha(.88f)}
+        };
+        createBrush(mask, 6, &edgeMask_);
+        if (!edgeMask_) return;
+    }
+    edgeMask_->SetEndPoint(D2D1::Point2F(0, height));
+    const auto bounds = D2D1::RectF(0, 0, width, height);
+    auto layer = D2D1::LayerParameters(bounds);
+    layer.opacityBrush = edgeMask_;
+    renderTarget_->PushLayer(layer, nullptr);
+    for (size_t i = 0; i < count; ++i) {
+        const auto& light = frame[i];
+        const auto seed = palette[light.seed];
+        const auto key = seed.toColorRef() | (darkMode_ ? 0x01000000u : 0u);
+        auto& brush = stripBrushes_[light.seed];
+        if (stripSeeds_[light.seed] != key) safeRelease(brush);
+        if (!brush) {
+            const auto ramp = stripSpectrum(seed, darkMode_);
+            D2D1_GRADIENT_STOP stops[7]{};
+            stops[0] = {0, toD2DColor(ramp.front().withAlpha(0))};
+            for (size_t k = 0; k < ramp.size(); ++k)
+                stops[k + 1] = {.14f + .18f * static_cast<float>(k), toD2DColor(ramp[k])};
+            stops[6] = {1, toD2DColor(ramp.back().withAlpha(0))};
+            createBrush(stops, 7, &brush);
+            if (!brush) continue;
+            stripSeeds_[light.seed] = key;
+        }
+        brush->SetStartPoint({light.center - light.halfWidth, 0});
+        brush->SetEndPoint({light.center + light.halfWidth, 0});
+        brush->SetOpacity(light.opacity);
+        renderTarget_->FillRectangle(bounds, brush);
+    }
+    renderTarget_->PopLayer();
+}
+
 void CandidateWindow::onPaint() {
     PAINTSTRUCT ps{};
     BeginPaint(hwnd_, &ps);
@@ -933,8 +994,8 @@ void CandidateWindow::onPaint() {
     const auto border = role(skin::ColorRole::Border, 0xFFD8DCE6, 0xFF313D56);
     const auto backgroundTop = color(darkMode_ ? 0xFF1C2336 : 0xFFFFFFFF);
     const auto backgroundBottom = color(darkMode_ ? 0xFF0F131F : 0xFFF2F4F8);
-    const auto selectionTop = color(darkMode_ ? 0xFFF45A32 : 0xFFE8481E);
-    const auto selectionBottom = color(darkMode_ ? 0xFFD63B14 : 0xFFCC350E);
+    const auto selectionTop = color(darkMode_ ? 0xFFCE411A : 0xFFD33B13);
+    const auto selectionBottom = color(0xFFB9310F);
     const auto specularRim = color(darkMode_ ? 0x38FFFFFF : 0xE6FFFFFF);
     const std::array<ColorArgb, 4> cloudGlassGlow{
         color(darkMode_ ? 0xFFFF653C : 0xFFFF6238),
@@ -1021,27 +1082,10 @@ void CandidateWindow::onPaint() {
             text(badge, codeFormat_, rect(badgeX, chip.top, chip.right, chip.bottom), selectedInk);
             text(toastEnglish_ ? L"英文" : L"中文", codeFormat_, rect(chip.right + 10.0f, top, right, bottom), ink);
         } else {
-            const auto pulses = glowEngine_.buildRenderCircles(w, h, 1.0f, darkMode_,
-                custom ? custom->glow : cloudGlassGlow);
-            for (const auto& pulse : pulses) {
-                // Bright atmosphere stays beneath opaque selected cells and all
-                // glyphs. Engine expiry and the system motion preference stop it.
-                const D2D1_GRADIENT_STOP stops[] = {
-                    {0.0f, toD2DColor(pulse.innerColor)},
-                    {0.46f, toD2DColor(pulse.midColor)},
-                    {1.0f, toD2DColor(pulse.midColor.withAlpha(0.0f))},
-                };
-                ID2D1GradientStopCollection* stopsCollection = nullptr;
-                if (FAILED(renderTarget_->CreateGradientStopCollection(stops, 3, &stopsCollection))) continue;
-                ID2D1RadialGradientBrush* glow = nullptr;
-                const auto geometry = D2D1::RadialGradientBrushProperties(
-                    D2D1::Point2F(pulse.cx, pulse.cy), D2D1::Point2F(0, 0), pulse.radius, pulse.radius);
-                if (SUCCEEDED(renderTarget_->CreateRadialGradientBrush(geometry, stopsCollection, &glow))) {
-                    renderTarget_->FillRectangle(rect(0, 0, w, h), glow);
-                    glow->Release();
-                }
-                stopsCollection->Release();
-            }
+            drawStripLight(w - decorationTrailingDp_, h, custom ? custom->glow : cloudGlassGlow);
+            const bool geek = customId_ == "fangcun.geek-mechanical";
+            const bool mechanical = customId_ == "fangcun.grass-mechanical";
+            const float pillRadius = geek ? 3.f : mechanical ? 7.f : kStockCandidateRadiusDp;
             size_t start = 0, end = 0, page = 0, pages = 0;
             computePageBounds(start, end, page, pages);
             float x = left;
@@ -1054,33 +1098,31 @@ void CandidateWindow::onPaint() {
                     if (custom && hasCustomImage(skin::ImageRole::Selection)) {
                         drawCustomImage(skin::ImageRole::Selection, cell);
                     } else {
-                        const auto pill = D2D1::RoundedRect(cell, kStockCandidateRadiusDp, kStockCandidateRadiusDp);
+                        const auto pill = D2D1::RoundedRect(cell, pillRadius, pillRadius);
                         if (custom || !fillVerticalGradient(pill, selectionTop, selectionBottom)) {
                             brush->SetColor(toD2DColor(selection));
                             renderTarget_->FillRoundedRectangle(pill, brush);
                         }
-                        if (!custom) {
+                        if (mechanical || geek) {
+                            brush->SetColor(toD2DColor(color(geek ? 0x66000000 : 0x30000000)));
+                            renderTarget_->DrawLine({cell.left + pillRadius, cell.bottom - 1.5f},
+                                {cell.right - pillRadius, cell.bottom - 1.5f}, brush, 2.f);
+                        }
+                        if (!custom || customId_ == "fangcun.frosted-glass") {
                             brush->SetColor(toD2DColor(color(0x36FFFFFF)));
                             renderTarget_->DrawRoundedRectangle(
                                 D2D1::RoundedRect(rect(cell.left + 0.5f, cell.top + 0.5f, cell.right - 0.5f, cell.bottom - 0.5f),
-                                    kStockCandidateRadiusDp, kStockCandidateRadiusDp),
+                                    pillRadius, pillRadius),
                                 brush, 1.0f);
                         }
                     }
                 } else if (hover) {
                     brush->SetColor(toD2DColor(ColorArgb::lerp(background, ink, darkMode_ ? 0.11f : 0.06f)));
                     renderTarget_->FillRoundedRectangle(
-                        D2D1::RoundedRect(cell, kStockCandidateRadiusDp, kStockCandidateRadiusDp), brush);
+                        D2D1::RoundedRect(cell, pillRadius, pillRadius), brush);
                 }
                 const float numberX = cell.left + 12.0f;
                 const float wordX = numberX + kDesktopCandidateIndexWidth;
-                // A neutral backing beneath inactive words keeps bright typing glow
-                // pulses readable without masking the subtle idle glass gradient.
-                if (!active && !hover && !pulses.empty()) {
-                    brush->SetColor(toD2DColor(background.withAlpha(0.88f)));
-                    renderTarget_->FillRoundedRectangle(D2D1::RoundedRect(
-                        rect(cell.left + 3, cell.top + 4, cell.right - 3, cell.bottom - 4), 7.0f, 7.0f), brush);
-                }
                 text(std::to_wstring(local + 1), indexFormat_, rect(numberX, top, wordX, bottom),
                     active ? selectedInk : muted);
                 text(utf8ToWide(candidates_[index]), local == 0 ? primaryFormat_ : secondaryFormat_,

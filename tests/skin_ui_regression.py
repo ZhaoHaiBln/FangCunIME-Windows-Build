@@ -159,10 +159,10 @@ def selected_default(page):
 
 
 @contextmanager
-def app(browser, *, installed=False, active=False, base="mechanical", images=True, name="草木方寸", tone="light", window_mode="main", width=940, height=760):
+def app(browser, *, installed=False, active=False, base="mechanical", images=True, name="草木方寸", tone="light", window_mode="main", width=940, height=760, manifest=None):
     settings = {**shared.SETTINGS, "themeMode": tone, "darkMode": tone == "dark", "customSkinId": "", "customSkinHash": ""}
     context = browser.new_context(viewport={"width": width, "height": height}, reduced_motion="reduce", color_scheme=tone)
-    context.add_init_script(shared.MOCK.replace("__FIXTURE_CONFIG__", json.dumps({"settings": settings, "ai": shared.CONFIG}, ensure_ascii=False)) + "\n" + SKIN_MOCK.replace("__SKIN_CONFIG__", json.dumps({"manifest": make_manifest(base, images, name), "hash": HASH, "installed": installed, "active": active}, ensure_ascii=False)))
+    context.add_init_script(shared.MOCK.replace("__FIXTURE_CONFIG__", json.dumps({"settings": settings, "ai": shared.CONFIG}, ensure_ascii=False)) + "\n" + SKIN_MOCK.replace("__SKIN_CONFIG__", json.dumps({"manifest": manifest or make_manifest(base, images, name), "hash": HASH, "installed": installed, "active": active}, ensure_ascii=False)))
     origin = urlsplit(BASE)
     def route(request):
         url = urlsplit(request.request.url)
@@ -332,7 +332,9 @@ def colors_images_modes(browser, base, tone):
         check(page.evaluate("document.documentElement.style.getPropertyValue('--fc-background')") == palette["background"], "Local shell must use the current explicit light/dark palette")
         check(page.evaluate("[...document.querySelectorAll('.fc-skin-image')].every(el=>!el.style.cssText.includes('/skin-materials/'))"), "Local material layers must not reuse old builtin photographs")
         roles = page.evaluate("[...new Set([...document.querySelectorAll('.fc-skin-image')].map(el=>el.dataset.role))].sort()")
-        check(roles == sorted(ROLES), "Every supported material role must reach a real component")
+        # A single desktop strip has no phone keycaps/preedit row. A contain
+        # toolbar is a phone-only sticker, not desktop toolbar artwork.
+        check(roles == ["candidates", "deck", "selection"], "Desktop shows only the pack's applicable artwork")
         for mode_name, values in (("light", LIGHT), ("dark", DARK)):
             preview = page.locator(f'.dual-cand-showcase .cand-window[data-ime-mode="{mode_name}"]')
             check(preview.evaluate("el=>el.style.getPropertyValue('--fc-candidate-background')") == values["candidateBackground"], "Both candidate showcases must use their own mode rather than inherit the shell tone")
@@ -346,28 +348,43 @@ def scale_roles_and_tiny_nineslice(browser):
     with app(browser, installed=True, active=True) as page:
         page.wait_for_function("document.querySelector('.fc-skin-image[data-role=deck]')?.style.getPropertyValue('--fc-natural-size')")
         check(page.locator('.fc-skin-image[data-role="deck"]').first.evaluate("el=>el.style.backgroundRepeat") == "repeat", "Tile images must repeat at assetScale-adjusted natural size")
-        check(page.locator('.fc-skin-image[data-role="toolbar"]').first.evaluate("el=>el.style.backgroundSize") == "contain", "Contain materials must preserve image aspect ratio")
-        check(page.locator('.fc-skin-image[data-role="code"]').first.evaluate("el=>el.style.backgroundSize") == "100% 100%", "Stretch materials must fill the component")
+        expect(page.locator('.fc-skin-image[data-role="toolbar"]')).to_have_count(0)
         tab(page, "effects")
-        target = page.locator("#first-minus")
+        target = page.locator("#effects-strip .cand-pill.is-selected")
         target.evaluate("el=>Object.assign(el.style,{width:'2px',height:'2px',minWidth:'0px',minHeight:'0px',padding:'0',borderWidth:'0'})")
         page.wait_for_timeout(80)
         check(target.evaluate("el=>{const layer=el.querySelector('.fc-skin-image');const values=getComputedStyle(layer).borderImageWidth.split(' ').map(parseFloat);return values.every(v=>v<=1.01)&&layer.style.borderImageSlice.includes('fill');}"),
               "Nine-slice edges must shrink together when the target is smaller than its source edges")
 
 
+    custom = make_manifest()
+    images = custom["themes"]["light"]["images"]
+    images["toolbar"]["scale"] = "stretch"
+    images["candidates"].update(scale="contain", insets=[0,0,0,0])
+    with app(browser, installed=True, active=True, manifest=custom) as page:
+        expect(page.locator('.sidebar > .fc-skin-image')).to_have_css("background-size", "100% 100%")
+        expect(page.locator('#effects-strip > .fc-skin-image')).to_have_css("background-size", "contain")
+    images["candidates"].update(scale="nineSlice", insets=[4,4,44,4])
+    with app(browser, installed=True, active=True, manifest=custom) as page:
+        expect(page.locator('#effects-strip .glow-layer')).to_have_css("right", "20px")
+
+
 def colors_only_no_old_textures(browser):
     with app(browser, installed=True, active=True, base="typewriter", images=False) as page:
         check(page.locator(".fc-skin-image").count() == 0, "Missing image roles must be drawn using this pack's colors")
         check(page.locator(".cand-window").first.evaluate("el=>getComputedStyle(el).backgroundImage") == "none", "Color-only packs must not reveal a builtin paper material")
-        expect(page.locator("#first-val")).to_have_text("20 px")
+        # Windows maps the stored 16..30 setting to equal 16..23 px words.
+        expect(page.locator("#first-val")).to_have_text("18 px")
+        check(page.locator("#effects-strip .cand-word").evaluate_all(
+            "nodes=>nodes.length===5 && nodes.every(n=>getComputedStyle(n).fontSize==='18px')"), "Actual sizes must match")
 
 
 def ai_mutations_keep_textures_without_stream_churn(browser):
     with app(browser, installed=True, active=True) as page:
         tab(page, "ai"); page.locator('[data-ai-mode="write"]').click()
-        expect(page.locator("#ai-generate > .fc-skin-image")).to_have_attribute("data-role", "keyAction")
-        page.evaluate("window.__stableSkinLayer=document.querySelector('#ai-generate > .fc-skin-image'); for(let i=0;i<100;i++)document.querySelector('#ai-result').textContent='示例逐字输出'+i")
+        expect(page.locator("#ai-generate > .fc-skin-image")).to_have_count(0)
+        expect(page.locator(".win-shell > .fc-skin-image")).to_have_attribute("data-role", "deck")
+        page.evaluate("window.__stableSkinLayer=document.querySelector('.win-shell > .fc-skin-image'); for(let i=0;i<100;i++)document.querySelector('#ai-result').textContent='示例逐字输出'+i")
         page.wait_for_timeout(80)
         check(page.evaluate("window.__stableSkinLayer.isConnected"), "Streaming output updates must not rebuild unrelated skin textures")
 
@@ -375,7 +392,9 @@ def ai_mutations_keep_textures_without_stream_churn(browser):
 def other_windows(browser, window_mode, tone):
     with app(browser, installed=True, active=True, window_mode=window_mode, tone=tone, width=340 if window_mode == "clipboard" else 218, height=450 if window_mode == "clipboard" else 32) as page:
         selector = ".altv-popup" if window_mode == "clipboard" else ".floating-statusbar"
-        check(page.locator(selector + " > .fc-skin-image").count() == 1, "Independent companion windows must use the same installed pack materials")
+        expect(page.locator(selector + " > .fc-skin-image")).to_have_count(1 if window_mode == "clipboard" else 0)
+        check(page.evaluate("document.documentElement.style.getPropertyValue('--ime-toolbar-bg')") ==
+              (DARK if tone == "dark" else LIGHT)["toolbar"], "Independent windows must keep the installed toolbar color")
         check(page.evaluate("window.__aiFixture.count('skin_select')===0 && window.__aiFixture.count('skin_import_pick')===0"), "Read-only windows must not mutate skin preferences on startup")
         page.screenshot(path=str(OUT / f"skin-{window_mode}-{tone}.png"), animations="disabled")
 
@@ -416,7 +435,7 @@ def main():
                  ("delete_active_reverts_and_clears_custom_materials", delete_active_clears_all_materials), ("failure_keeps_confirmed_state", failure_preserves_confirmed_state),
                  ("cas_requires_explicit_reload", cas_requires_explicit_reload), ("pending_mutation_locks_library_controls", pending_mutation_freezes_library),
                  ("delayed_read_cannot_restore_stale_pack", delayed_snapshot_does_not_restore_stale_pack), ("user_mode_changes_and_default_revert", user_mode_changes_and_default_revert),
-                 ("four_image_scales_and_small_nineslice", scale_roles_and_tiny_nineslice), ("color_only_pack_has_no_builtin_material", colors_only_no_old_textures),
+                 ("desktop_tile_phone_sticker_and_small_nineslice", scale_roles_and_tiny_nineslice), ("color_only_pack_has_no_builtin_material", colors_only_no_old_textures),
                  ("ai_button_updates_keep_textures_without_stream_churn", ai_mutations_keep_textures_without_stream_churn)]
         for name, operation in cases:
             run_case(name, lambda operation=operation: operation(browser))

@@ -20,7 +20,7 @@
   --accent-hover: #C0320D;
   --accent-ink: #BC310C;
   --accent-soft: rgba(216, 59, 18, 0.10);
-  --accent-gradient: linear-gradient(180deg, #E8481E 0%, #CC350E 100%);
+  --accent-gradient: linear-gradient(180deg, #D33B13 0%, #B9310F 100%);
   --on-accent: #FFFFFF;
   --focus-ink: #BC310C;
   --gold: #D83B12;
@@ -87,7 +87,7 @@
   --accent-hover: #F55E38;
   --accent-ink: #FF9475;
   --accent-soft: rgba(230, 72, 32, 0.20);
-  --accent-gradient: linear-gradient(180deg, #F45A32 0%, #D63B14 100%);
+  --accent-gradient: linear-gradient(180deg, #CE411A 0%, #B9310F 100%);
   --on-accent: #FFFFFF;
   --focus-ink: #FF9475;
   --gold: #E64820;
@@ -138,10 +138,10 @@
 :root[data-ime-theme][data-local-skin] {
   --separator: color-mix(in srgb, var(--border) 42%, var(--surface));
   --glass-rim: rgba(255, 255, 255, 0.18);
-  --accent-ink: var(--accent);
+  --accent-ink: var(--text);
   --accent-gradient: var(--ime-cand-active-bg);
   --sync-color: var(--text-secondary);
-  --sync-dot: var(--accent);
+  --sync-dot: var(--text-secondary);
   --sync-soft: var(--accent-soft);
   --stage-bg: var(--surface-subtle);
   --shadow-soft: 0 4px 14px rgba(0, 0, 0, 0.08);
@@ -323,6 +323,8 @@
   font-size: 12.5px;
   box-shadow: inset 0 1px 0 var(--glass-rim);
 }
+
+:root[data-ime-theme] .sidebar-search input::placeholder { color: var(--text-secondary); opacity: 1; }
 
 :root[data-ime-theme] .sidebar-search input:focus {
   border-color: var(--accent);
@@ -731,7 +733,7 @@
 }
 
 :root[data-ime-theme] .cand-window:not([data-local-skin]) .cand-pill.is-selected {
-  background: linear-gradient(180deg, #E8481E 0%, #CC350E 100%);
+  background: linear-gradient(180deg, #D33B13 0%, #B9310F 100%);
   color: #FFFFFF;
   box-shadow:
     0 6px 16px -4px rgba(216, 59, 18, 0.44),
@@ -740,7 +742,7 @@
 }
 
 :root[data-ime-theme] .cand-window[data-ime-mode="dark"]:not([data-local-skin]) .cand-pill.is-selected {
-  background: linear-gradient(180deg, #F45A32 0%, #D63B14 100%);
+  background: linear-gradient(180deg, #CE411A 0%, #B9310F 100%);
   box-shadow:
     0 8px 20px -4px rgba(230, 72, 32, 0.48),
     inset 0 1px 0 rgba(255, 255, 255, 0.24);
@@ -786,30 +788,78 @@
   font-size: calc(16px + (clamp(16px, var(--preview-first-candidate-size, 20px), 30px) - 16px) / 2);
 }
 
-#cand-window-preview .glow-layer {
-  z-index: 0;
-}
-
-#cand-window-preview .cand-bottom-strip {
-  position: relative;
+/* Only the rim carries the full spectrum. Mask the combined layer so a
+   burst cannot accumulate brightness under numbers, words or the pager. */
+:is(#cand-window-preview, #effects-strip) .glow-layer {
   z-index: 1;
+  overflow: hidden;
+  border-radius: inherit;
+  right: var(--fc-art-reserve, 0px);
+  mask-image: linear-gradient(#000e, #0008 9%, #0000000e 25% 75%, #0008 91%, #000e);
 }
-
-#cand-window-preview .glow-pulse {
-  width: 340px;
-  height: 160px;
-  margin-left: -170px;
-  margin-top: -80px;
-  border-radius: 50%;
-  filter: saturate(1.25);
-  animation: desktopGlow 900ms ease-out forwards;
+:is(#cand-window-preview, #effects-strip) .cand-bottom-strip { position: relative; z-index: 2; }
+:is(#cand-window-preview, #effects-strip) .glow-pulse {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border-radius: 0;
+  animation: none;
+  filter: none;
+  transform-origin: left;
 }
-
-@keyframes desktopGlow {
-  0% { transform: scale(0.6); opacity: 0.96; }
-  22% { opacity: 0.84; }
-  100% { transform: scale(1.6); opacity: 0; }
+:root[data-ime-theme] .cand-window[data-local-skin="fangcun.geek-mechanical"] .cand-pill.is-selected {
+  border-radius: 3px;
+  box-shadow: inset 0 -2px #0006;
 }
+:root[data-ime-theme] .cand-window[data-local-skin="fangcun.grass-mechanical"] .cand-pill.is-selected {
+  border-radius: 7px;
+  box-shadow: inset 0 -2px #0003;
+}
+:root[data-ime-theme] .cand-window[data-local-skin="fangcun.frosted-glass"] .cand-pill.is-selected {
+  box-shadow: inset 0 0 0 1px #ffffff36;
+}
+:root[data-ime-theme] .effects-demo { margin-top: 20px; gap: 18px; }
+.effects-demo .trial-heading strong { color: var(--text); font-size: 15px; }
+#light-status { display: block; margin-top: 5px; font-size: 12px; }
+#play-strip-light { flex-shrink: 0; }
+:root[data-ime-theme] #ai-studio .voice-monitor {
+  margin-top: 14px;
+  border-radius: 16px;
+  padding: 15px 18px;
+  background: linear-gradient(115deg, color-mix(in srgb, var(--ime-cand-active-bg) 10%, var(--bg-main)), var(--bg-main));
+  border: 1px solid var(--separator);
+}
+#ai-studio .voice-monitor .ai-record-state { margin: 0; font-size: 15px; font-weight: 600; }
+#ai-studio #ai-status-light { border-radius: 50%; }
+#ai-studio #ai-record-time { margin-left: auto; font-variant-numeric: tabular-nums; }
+#ai-studio #ai-meter {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 3px;
+  height: 42px;
+  border: none;
+  background: transparent;
+  margin: 10px 0;
+}
+#ai-meter i {
+  flex: 1;
+  max-width: 9px;
+  height: 100%;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text) 72%, var(--accent));
+  transition: transform 80ms linear;
+}
+#ai-studio #ai-recording-note { margin: 6px 0 0; color: var(--text-secondary); line-height: 1.55; }
+#ai-studio[data-mode="voice"] #ai-record {
+  color: var(--on-accent);
+  background: var(--accent);
+  min-width: 136px;
+}
+#ai-studio .ai-feedback:empty { display: none; }
+#ai-studio #ai-result { line-height: 1.65; }
+@media (forced-colors: active) { #ai-meter i { background: CanvasText; forced-color-adjust: none; } }
 
 /* Shift Mode-Switch Caret Toast Pill */
 :root[data-ime-theme] .shift-caret-toast {
@@ -1044,6 +1094,17 @@
   transform: translateX(18px);
   background: #FFFFFF;
 }
+
+/* Pale or neutral accents can disappear against a light or dark surface.
+   Use each pack's existing foreground / surface pair for switch state. */
+:root[data-ime-theme][data-local-skin] .ui-switch:not(:checked) {
+  background: color-mix(in srgb, var(--text) 16%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 44%, transparent);
+}
+:root[data-ime-theme][data-local-skin] .ui-switch:not(:checked)::after { background: var(--text-secondary); }
+:root[data-ime-theme][data-local-skin] .ui-switch:checked { background: var(--text); }
+:root[data-ime-theme][data-local-skin] .ui-switch:checked::after { background: var(--surface); }
+:root[data-ime-theme][data-local-skin] .scheme-card.is-selected { box-shadow: inset 0 0 0 1.5px var(--text); }
 
 :root[data-ime-theme] .mode-pills {
   padding: 4px;

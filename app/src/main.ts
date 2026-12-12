@@ -1,3 +1,4 @@
+import { clearLight, lightStrip, updateLight } from "./stripLight";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { initPairing } from "./pairing";
@@ -107,7 +108,7 @@ function applySkinTheme(): void {
   root.dataset.imeTheme = skin;
   root.dataset.imeMode = dark ? "dark" : "light";
   document.querySelectorAll<HTMLElement>(".cand-window").forEach((preview) => {
-    const tone = preview.id === "cand-window-preview" ? (previewDarkCand ?? dark) : preview.dataset.tone === "dark";
+    const tone = preview.id === "cand-window-preview" ? (previewDarkCand ?? dark) : preview.dataset.tone ? preview.dataset.tone === "dark" : dark;
     preview.dataset.imeTheme = skin;
     // The desktop candidate surface is one strip; preedit belongs to the host editor.
     preview.dataset.candidateLayout = "single";
@@ -579,7 +580,10 @@ function render(): void {
   const pageSelect = document.getElementById("sel-page-size") as HTMLSelectElement;
   pageSelect.value = String(state.pageSize || 7);
 
+  updateLight(state.typingGlow);
   // Metrics
+  (document.getElementById("first-minus") as HTMLButtonElement).disabled = state.firstCandidateSize <= 16;
+  (document.getElementById("first-plus") as HTMLButtonElement).disabled = state.firstCandidateSize >= 30;
   document.getElementById("first-val")!.textContent = `${16 + (Math.min(30, Math.max(16, state.firstCandidateSize)) - 16) / 2} px`;
 
   // Floating status bar
@@ -601,6 +605,7 @@ function save(patch: Partial<AppSettings>, successMessage?: string): Promise<boo
 }
 
 function switchTab(tab: string): void {
+  clearLight();
   if (!Array.from(document.querySelectorAll<HTMLElement>(".tab-pane")).some((pane) => pane.dataset.pane === tab)) return;
   document.querySelectorAll<HTMLButtonElement>("#sidebar-nav [data-tab]").forEach((btn) => {
     btn.classList.toggle("is-active", btn.dataset.tab === tab);
@@ -610,20 +615,6 @@ function switchTab(tab: string): void {
   document.querySelectorAll<HTMLElement>(".tab-pane").forEach((pane) => {
     pane.classList.toggle("is-active", pane.dataset.pane === tab);
   });
-}
-
-function triggerGlow(x: number, y: number): void {
-  if (!state.typingGlow || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const layer = document.getElementById("glow-layer")!;
-  const pulse = document.createElement("div");
-  pulse.className = "glow-pulse";
-  pulse.style.left = `${x}px`;
-  pulse.style.top = `${y}px`;
-  if (layer.childElementCount >= 6) layer.firstElementChild?.remove();
-  layer.appendChild(pulse);
-  pulse.addEventListener("animationend", () => pulse.remove());
-  // Also retire pulses if reduced motion is enabled while an animation is active.
-  window.setTimeout(() => pulse.remove(), 1100);
 }
 
 function openAltVPopup(show: boolean): void {
@@ -664,7 +655,7 @@ settingsSearch.addEventListener("input", (e) => {
     ["effects", ["字号", "流光", "透明", "特效", "字体"]],
     ["general", ["状态栏", "常规"]],
     ["about", ["关于", "版本", "配置文件"]],
-    ["ai", ["ai", "智能", "翻译", "润色"]],
+    ["ai", ["ai", "智能", "翻译", "润色", "语音", "录音", "口述", "帮写", "改写", "快译"]],
     ["input", ["输入", "方案", "小鹤", "双拼", "全拼", "九宫", "候选", "分页", "滚轮", "标点", "混输", "shift", "caps", "page", "wheel", "词典", "词库", "学习记录", "拼音", "dictionary"]],
   ];
   const matched = targets.find(([, words]) => words.some((word) => q.includes(word)));
@@ -677,22 +668,23 @@ settingsSearch.addEventListener("input", (e) => {
   } else { searchFeedback.textContent = "没有找到匹配设置"; searchFeedback.hidden = false; }
 });
 
-// Preview Stage Interactions
-document.getElementById("preview-card")!.addEventListener("click", (e) => {
-  if ((e.target as HTMLElement).closest("textarea,.trial-clear")) return;
-  const rect = document.getElementById("cand-window-preview")!.getBoundingClientRect();
-  const inside = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
-  triggerGlow(inside ? e.clientX - rect.left : rect.width / 2, inside ? e.clientY - rect.top : rect.height / 2);
-});
+// Use the same candidate structure for the effects editor and the trial panel.
+const trialStrip = document.getElementById("cand-window-preview")!;
+const example = trialStrip.querySelector(".cand-bottom-strip")!.cloneNode(true) as HTMLElement;
+example.querySelectorAll("[id]").forEach(node => node.removeAttribute("id"));
+document.getElementById("effects-strip")!.appendChild(example);
+for (const strip of [trialStrip, document.getElementById("effects-strip")!]) {
+  strip.addEventListener("click", e => lightStrip(strip, e.clientX - strip.getBoundingClientRect().left));
+}
 
 // This is a normal host editor: installed TSF handles composition, candidate
 // selection and commits. It deliberately has no JavaScript substitute IME.
 const trialInput = document.getElementById("trial-input") as HTMLTextAreaElement;
 trialInput.addEventListener("input", () => {
-  const rect = document.getElementById("cand-window-preview")!.getBoundingClientRect();
-  triggerGlow(rect.width * .5, rect.height * .5);
+  lightStrip(trialStrip);
 });
 document.getElementById("trial-clear")?.addEventListener("click", () => {
+  clearLight();
   trialInput.value = "";
   trialInput.focus();
 });
@@ -797,7 +789,7 @@ document.getElementById("mode-group")!.addEventListener("click", (e) => {
 // Effects & Metrics Controls
 document.getElementById("sw-glow")!.addEventListener("change", (e) => {
   const enabled = (e.target as HTMLInputElement).checked;
-  if (!enabled) document.getElementById("glow-layer")?.replaceChildren();
+  updateLight(enabled);
   void save({ typingGlow: enabled });
 });
 

@@ -126,7 +126,7 @@
               <div class="preview-mode-pills">
                 <button id="btn-preview-light" class="mini-pill is-active" type="button" title="浅色候选窗预览">浅色候选</button>
                 <button id="btn-preview-dark" class="mini-pill" type="button" title="当前皮肤的深色候选窗预览">深色候选</button>
-                <button id="btn-preview-shift" class="mini-pill" type="button" title="测试 Shift 光标旁中英切换小吐司">Shift 吐司</button>
+                <button id="btn-preview-shift" class="mini-pill" type="button" title="预览按 Shift 切换中英文时的提示">中英提示</button>
                 <button id="btn-open-clip-popup" class="mini-pill" type="button" title="呼出紧凑型 Alt+V 剪贴板浮窗">Alt+V 浮窗</button>
               </div>
             </div>
@@ -359,12 +359,21 @@
 
           <!-- TAB: 字号与特效 -->
           <section class="tab-pane" data-pane="effects">
-            <h2 class="pane-title">候选字号与打字动效</h2>
+            <h2 class="pane-title">字号与流光</h2>
+            <div class="live-preview-stage effects-demo">
+              <div class="trial-heading">
+                <div><strong>候选栏预览</strong><span id="light-status" role="status"></span></div>
+                <button type="button" class="mini-pill" id="play-strip-light">点亮流光</button>
+              </div>
+              <div id="effects-strip" class="cand-window">
+                <div class="glow-layer" aria-hidden="true"></div>
+              </div>
+            </div>
             <div class="settings-list-card">
               <label class="setting-row">
                 <div>
-                  <div class="setting-label">候选窗打字流光特效</div>
-                  <div class="muted-sub">输入时点亮原皮肤流光，停下后恢复底色</div>
+                  <div class="setting-label">打字流光</div>
+                  <div class="muted-sub">随皮肤配色沿边缘扩散，降低文字下方的亮度</div>
                 </div>
                 <input id="sw-glow" class="ui-switch" type="checkbox" checked />
               </label>
@@ -521,16 +530,18 @@
                 <p id="ai-save-status" class="ai-feedback" role="status" aria-live="polite"></p>
               </form>
             </details>
-            <div class="section-card ai-studio">
+            <div class="section-card ai-studio" id="ai-studio">
               <div id="ai-modes" class="ai-modes" role="tablist" aria-label="AI 功能">
                 <button type="button" data-ai-mode="voice" role="tab" aria-selected="true">语音转文字</button><button type="button" data-ai-mode="write" role="tab" aria-selected="false">帮写</button><button type="button" data-ai-mode="rewrite" role="tab" aria-selected="false">改写</button><button type="button" data-ai-mode="translate" role="tab" aria-selected="false">快译</button><button type="button" data-ai-mode="ask" role="tab" aria-selected="false">问 AI</button>
               </div>
               <div id="ai-service-note" class="ai-service-note">先保存服务设置，再开始使用</div>
               <div id="ai-source-block" hidden><label for="ai-source" id="ai-source-label">输入内容</label><textarea id="ai-source" maxlength="8000" rows="4" placeholder="输入要处理的内容，或点击口述输入" spellcheck="false"></textarea><p id="ai-source-count" class="ai-field-note">0 / 8000 字</p></div>
               <label id="ai-language-row" hidden>翻译为<select id="ai-target-language"><option value="英语">英语</option><option value="中文">中文</option><option value="日语">日语</option><option value="韩语">韩语</option><option value="法语">法语</option><option value="德语">德语</option></select></label>
-              <p id="ai-recording-note" class="ai-field-note">音频在结束录音后发送至所选语音服务，结果先留在本页。</p>
-              <div class="ai-record-state"><span id="ai-status-light" aria-hidden="true"></span><span id="ai-operation-state" role="status" aria-live="polite">待开始</span><span id="ai-record-time" hidden>0 / 60 秒</span></div>
-              <div id="ai-meter" class="ai-meter" role="meter" aria-label="实时麦克风输入强度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><span></span></div>
+              <div class="voice-monitor">
+                <div class="ai-record-state"><span id="ai-status-light" aria-hidden="true"></span><span id="ai-operation-state" role="status" aria-live="polite">待开始</span><span id="ai-record-time" hidden>0 / 60 秒</span></div>
+                <div id="ai-meter" class="ai-meter" role="meter" aria-label="实时麦克风输入强度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden></div>
+                <p id="ai-recording-note" class="ai-field-note">结束录音后发送至所选语音服务。</p>
+              </div>
               <div class="ai-actions"><button id="ai-record" class="ai-secondary" type="button" disabled>开始录音</button><button id="ai-generate" class="ai-primary" type="button" hidden disabled>生成文字</button><button id="ai-cancel" class="ai-secondary" type="button" disabled>取消</button></div>
               <p id="ai-operation-error" class="ai-error" role="alert" hidden></p>
               <section class="ai-result-panel" aria-labelledby="ai-result-label"><div class="ai-result-header"><h3 id="ai-result-label">识别结果</h3><button id="ai-copy" class="ai-secondary" type="button" disabled>复制结果</button></div><pre id="ai-result" tabindex="0">识别结果会显示在这里</pre><p id="ai-copy-status" class="ai-feedback" role="status" aria-live="polite"></p><p class="ai-field-note">结果留在此页；复制后请到目标输入框手动粘贴，不会自动发送到聊天。</p></section>
@@ -544,7 +555,7 @@
             <div class="settings-list-card">
               <div class="setting-row">
                 <span class="setting-label">当前版本</span>
-                <span class="setting-value-tag">v0.7.7 (Windows x64 · TSF + Tauri v2 · 云玻浮岛)</span>
+                <span class="setting-value-tag">v0.7.8 (Windows x64 · TSF + Tauri v2 · 云玻浮岛)</span>
               </div>
               <div class="setting-row">
                 <span class="setting-label">核心特性</span>

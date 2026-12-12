@@ -373,6 +373,18 @@ int runKeyHandlerTests() {
                   "TypingGlow must cap at 6 pulses");
         glow.advanceFrame(1'000'000'000LL);
         glow.advanceFrame(1'050'000'000LL);
+        std::array<StripLight, TypingGlowEngine::kStripLimit> strip;
+        KH_ASSERT(glow.stripFrame(360, strip) == 3 && strip.back().seed == 3,
+                  "Rapid input must keep the three newest strip strokes");
+        KH_ASSERT(glow.stripFrame(0, strip) == 0, "Hidden strip has no drawable frame");
+        for (bool dark : {false, true}) {
+            const auto ramp = stripSpectrum(ColorArgb::fromHex(0xFF236B9B), dark);
+            for (size_t i = 0; i < ramp.size(); ++i)
+                for (size_t j = 0; j < i; ++j)
+                    KH_ASSERT(ramp[i].toColorRef() != ramp[j].toColorRef(), "Glass strip needs five distinct stops");
+            for (auto gray : stripSpectrum(ColorArgb::fromHex(0xFF808080), dark))
+                KH_ASSERT(gray.toColorRef() == 0x808080, "Keep grayscale opt-out");
+        }
         auto circles = glow.buildRenderCircles(360.0f, 68.0f, 1.0f, false, fangcun::skinMetrics(fangcun::SkinPreset::Brutal).glowColors);
         KH_ASSERT(circles.size() == 12, "Each pulse must emit primary + trailing glow circle");
         glow.advanceFrame(1'000'000'000LL + fangcun::TypingGlowEngine::kDurationNanos);
@@ -382,12 +394,18 @@ int runKeyHandlerTests() {
         glow.trigger();
         glow.advanceFrame(3'000'000'000LL);
         glow.advanceFrame(3'080'000'000LL);
+        KH_ASSERT(glow.stripFrame(360, strip) == 1 && strip[0].opacity > .8f, "Visible at attack");
+        const auto attack = strip.front();
         const auto lightPulse = glow.buildRenderCircles(360, 46, 1, false, skinMetrics(SkinPreset::Brutal).glowColors);
         const auto darkPulse = glow.buildRenderCircles(360, 46, 1, true, skinMetrics(SkinPreset::Brutal).glowColors);
         KH_ASSERT(!lightPulse.empty() && !darkPulse.empty() && lightPulse.front().innerColor.a >= 200 &&
                   darkPulse.front().innerColor.a >= 200,
                   "Typing produces a clearly visible bright pulse in both modes");
+        glow.advanceFrame(3'500'000'000LL);
+        KH_ASSERT(glow.stripFrame(360, strip) == 1 && strip[0].halfWidth > attack.halfWidth &&
+                  strip[0].center != attack.center && strip[0].opacity < attack.opacity, "Travel and decay");
         glow.setMotionAllowed(false);
+        KH_ASSERT(glow.stripFrame(360, strip) == 0, "System motion setting clears the strip");
         glow.trigger();
         KH_ASSERT(glow.activeCount() == 0 && glow.buildRenderCircles(360, 46, 1, true,
                   skinMetrics(SkinPreset::Brutal).glowColors).empty(),

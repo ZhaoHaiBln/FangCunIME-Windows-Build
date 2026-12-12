@@ -258,6 +258,32 @@ struct GlowRenderCircle {
     bool isTrailing = false;
 };
 
+// The desktop strip is much wider than it is tall. Keep the hue of the
+// imported seed at the centre, with two cooler and two warmer reflections.
+inline std::array<ColorArgb, 5> stripSpectrum(ColorArgb seed, bool dark) {
+    const float hi = std::max({seed.r, seed.g, seed.b});
+    const float range = hi - std::min({seed.r, seed.g, seed.b});
+    if (range < 3.0f) return {seed, seed, seed, seed, seed};
+    const float hue = 60.0f * (hi == seed.r ? (seed.g - seed.b) / range :
+        hi == seed.g ? 2.0f + (seed.b - seed.r) / range : 4.0f + (seed.r - seed.g) / range);
+    const auto reflect = [=](float offset) {
+        const auto component = [=](float phase) {
+            const float k = std::fmod(phase + (hue + offset + 360.0f) / 60.0f, 6.0f);
+            const float amount = std::clamp(std::min(k, 4.0f - k), 0.0f, 1.0f);
+            return static_cast<uint8_t>(std::lround(255.0f * (1.0f - amount * (dark ? .78f : .62f))));
+        };
+        return ColorArgb{255, component(5), component(3), component(1)};
+    };
+    return {reflect(-112), reflect(-56), reflect(0), reflect(56), reflect(112)};
+}
+
+struct StripLight {
+    size_t seed;
+    float center;
+    float halfWidth;
+    float opacity;
+};
+
 class TypingGlowEngine {
 public:
     static constexpr int64_t kDurationNanos = 1'100'000'000LL;
@@ -314,6 +340,32 @@ public:
                 pulses_.erase(pulses_.begin() + i);
             }
         }
+    }
+
+    // A small fixed buffer keeps the animation path allocation-free. Limit
+    // overlap to the newest three strokes even if the editor is repeating.
+    static constexpr size_t kStripLimit = 3;
+    size_t stripFrame(float width, std::array<StripLight, kStripLimit>& frame) const {
+        if (!enabled_ || !motionAllowed_ || !std::isfinite(width) || width <= 0) return 0;
+        size_t count = 0;
+        for (const auto& pulse : pulses_) {
+            if (!pulse.hasStarted) continue;
+            const float t = static_cast<float>(frameTimeNanos_ - pulse.startedAtNanos) / kDurationNanos;
+            if (t <= 0 || t >= 1) continue;
+            const float decay = 1 - t;
+            const float travel = 1 - decay * decay * decay;
+            const float direction = pulse.id % 2 ? -1.f : 1.f;
+            const float origin = pulse.hasPosition ? std::clamp(pulse.x, 0.f, width) : width * .5f;
+            if (count == kStripLimit) {
+                std::move(frame.begin() + 1, frame.end(), frame.begin());
+                --count;
+            }
+            frame[count++] = {static_cast<size_t>(pulse.id % 4),
+                origin + direction * width * (.3f * travel - .12f),
+                std::min(width, 760.f) * (.23f + .44f * travel),
+                std::min(t / kFadeInProgress, 1.f) * decay * decay};
+        }
+        return count;
     }
 
     std::vector<GlowRenderCircle> buildRenderCircles(
