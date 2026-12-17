@@ -142,7 +142,7 @@ fangcun::settings::Values knownValues(const AppSettings& s) {
     opacity.imbue(std::locale::classic());
     opacity << std::fixed << std::setprecision(2) << std::clamp(s.keyOpacity, .4f, 1.f);
     return {
-        {"scheme", scheme}, {"mixed_input", bit(s.mixedInput)}, {"chinese_punctuation", bit(s.chinesePunctuation)},
+        {"scheme", scheme}, {"mixed_input", bit(s.mixedInput)}, {"fuzzy_initials", bit(s.fuzzyInitials)}, {"chinese_punctuation", bit(s.chinesePunctuation)},
         {"skin", skinMetrics(s.skin).id}, {"custom_skin_id", s.customSkinId}, {"custom_skin_hash", s.customSkinHash}, {"theme_mode", mode},
         {"dark", bit(SettingsStore::effectiveDarkMode(s))}, {"dark_mode", bit(SettingsStore::effectiveDarkMode(s))},
         {"first_candidate_size", std::to_string(std::clamp(s.firstCandidateSize, 16, 30))}, {"key_opacity", opacity.str()},
@@ -166,6 +166,7 @@ AppSettings fromValues(const fangcun::settings::Values& values) {
         try {
             if (key == "scheme") s.scheme = val == "pinyin" ? InputScheme::Pinyin : val == "ninekey" ? InputScheme::NineKey : InputScheme::Flypy;
             else if (key == "mixed_input") s.mixedInput = boolean(val, s.mixedInput);
+            else if (key == "fuzzy_initials") s.fuzzyInitials = boolean(val, s.fuzzyInitials);
             else if (key == "chinese_punctuation") s.chinesePunctuation = boolean(val, s.chinesePunctuation);
             else if (key == "skin") s.skin = parseSkinPreset(val);
             else if (key == "custom_skin_id") s.customSkinId = val;

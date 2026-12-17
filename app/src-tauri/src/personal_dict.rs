@@ -190,6 +190,17 @@ pub fn remove(path: &Path, text: &str, spelling: &str) -> Result<Vec<PersonalWor
     list(path)
 }
 
+pub fn forget(path: &Path, text: &str) -> Result<bool, String> {
+    let word = text.trim();
+    if word.is_empty() || word.chars().count() > 128 {
+        return Err("请输入要忘记词频的词语".into());
+    }
+    open(path)?
+        .execute("DELETE FROM user_freq WHERE text = ?1", [word])
+        .map(|removed| removed != 0)
+        .map_err(|_| "重置词频失败".to_string())
+}
+
 pub fn clear_learning(path: &Path) -> Result<(), String> {
     open(path)?
         .execute("DELETE FROM user_freq", [])
@@ -257,6 +268,18 @@ mod tests {
             Err("词语需包含1–32个汉字")
         );
         assert!(validate(&"字".repeat(32), &"zi ".repeat(32)).is_ok());
+    }
+
+    #[test]
+    fn forget_resets_only_the_selected_frequency() {
+        let db = TempDb::new("forget");
+        add(&db.0, "净空", "jing kong").unwrap();
+        let conn = open(&db.0).unwrap();
+        conn.execute("INSERT INTO user_freq VALUES ('净空', 5, 123), ('电缆桥架', 7, 456)", []).unwrap();
+        assert!(forget(&db.0, " 净空 ").unwrap());
+        assert!(!forget(&db.0, "净空").unwrap());
+        assert_eq!(list(&db.0).unwrap()[0].text, "净空");
+        assert_eq!(conn.query_row("SELECT count FROM user_freq WHERE text='电缆桥架'", [], |r| r.get::<_, i64>(0)).unwrap(), 7);
     }
 
     #[test]

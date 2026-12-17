@@ -94,6 +94,8 @@ struct StoredKey {
 struct ConfigFile {
     version: u32,
     enabled: bool,
+    #[serde(default)]
+    speech_enabled: bool,
     text: AiRoute,
     speech: AiRoute,
     keys: BTreeMap<String, StoredKey>,
@@ -103,6 +105,7 @@ impl Default for ConfigFile {
         Self {
             version: 1,
             enabled: false,
+            speech_enabled: false,
             text: AiRoute {
                 provider: Provider::Deepseek,
                 base_url: Provider::Deepseek.default_base().into(),
@@ -122,6 +125,7 @@ impl Default for ConfigFile {
 #[serde(rename_all = "camelCase")]
 pub struct AiSnapshot {
     pub enabled: bool,
+    pub speech_enabled: bool,
     pub text: AiRoute,
     pub speech: AiRoute,
     pub text_key_saved: bool,
@@ -133,6 +137,8 @@ pub struct AiSnapshot {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AiDraft {
     pub enabled: bool,
+    #[serde(default)]
+    pub speech_enabled: bool,
     pub text: AiRoute,
     pub speech: AiRoute,
     #[serde(default)]
@@ -319,6 +325,7 @@ impl AiManager {
             draft.clear_speech_key,
         )?;
         stored.enabled = draft.enabled;
+        stored.speech_enabled = draft.speech_enabled;
         stored.text = text;
         stored.speech = speech;
         if stored.keys.len() > MAX_KEY_RECORDS {
@@ -337,6 +344,9 @@ impl AiManager {
         let (config, _) = load_file(&self.path)?;
         if !config.enabled {
             return Err("请先开启可选 AI 功能并保存设置".into());
+        }
+        if role == Role::Speech && !config.speech_enabled {
+            return Err("请先允许联网语音识别并保存设置".into());
         }
         let route = if role == Role::Text {
             config.text
@@ -642,6 +652,7 @@ fn snapshot(config: ConfigFile, revision: String) -> Result<AiSnapshot, String> 
     );
     Ok(AiSnapshot {
         enabled: config.enabled,
+        speech_enabled: config.speech_enabled,
         text_key_saved: config.keys.contains_key(&digest(text_scope.as_bytes())),
         speech_key_saved: config.keys.contains_key(&digest(speech_scope.as_bytes())),
         text: config.text,

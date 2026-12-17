@@ -179,7 +179,8 @@ std::vector<DictionaryEntry> DictionaryRepository::query(
 DictionaryLookup DictionaryRepository::lookup(
     std::string_view input,
     InputScheme scheme,
-    const std::atomic<bool>* cancelFlag) {
+    const std::atomic<bool>* cancelFlag,
+    bool wordsOnly) {
     std::string normalized = PinyinCode::normalize(input);
     if (!PinyinCode::valid(normalized, scheme)) return {};
 
@@ -204,6 +205,8 @@ DictionaryLookup DictionaryRepository::lookup(
     }
     if (queryFailed_ || isCanceled(cancelFlag)) return {};
 
+    // Do not fill the normal result cache with incomplete fuzzy lookups.
+    if (wordsOnly) return {std::move(words), {}};
     bool exactWord = std::any_of(words.begin(), words.end(), [&](const DictionaryEntry& e) {
         return e.code == code;
     });

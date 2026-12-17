@@ -6,6 +6,7 @@ import { initPairing } from "./pairing";
 export interface AppSettings {
   scheme: string;
   mixedInput: boolean;
+  fuzzyInitials: boolean;
   chinesePunctuation: boolean;
   shiftToggleEnglish: boolean;
   capsLockBypass: boolean;
@@ -64,6 +65,7 @@ const SCHEME_LABELS: Record<string, string> = {
 const DEFAULT_SETTINGS: AppSettings = {
   scheme: "flypy",
   mixedInput: true,
+  fuzzyInitials: false,
   chinesePunctuation: true,
   shiftToggleEnglish: true,
   capsLockBypass: true,
@@ -570,6 +572,7 @@ function render(): void {
 
   // Switches
   (document.getElementById("sw-mixed") as HTMLInputElement).checked = state.mixedInput;
+  (document.getElementById("sw-fuzzy") as HTMLInputElement).checked = state.fuzzyInitials;
   (document.getElementById("sw-punct") as HTMLInputElement).checked = state.chinesePunctuation;
   (document.getElementById("sw-shift-toggle") as HTMLInputElement).checked = state.shiftToggleEnglish;
   (document.getElementById("sw-capslock") as HTMLInputElement).checked = state.capsLockBypass;
@@ -656,12 +659,12 @@ settingsSearch.addEventListener("input", (e) => {
     ["general", ["状态栏", "常规"]],
     ["about", ["关于", "版本", "配置文件"]],
     ["ai", ["ai", "智能", "翻译", "润色", "语音", "录音", "口述", "帮写", "改写", "快译"]],
-    ["input", ["输入", "方案", "小鹤", "双拼", "全拼", "九宫", "候选", "分页", "滚轮", "标点", "混输", "shift", "caps", "page", "wheel", "词典", "词库", "学习记录", "拼音", "dictionary"]],
+    ["input", ["输入", "方案", "小鹤", "双拼", "全拼", "九宫", "候选", "分页", "滚轮", "标点", "混输", "模糊音", "词频", "shift", "caps", "page", "wheel", "词典", "词库", "学习记录", "拼音", "dictionary"]],
   ];
   const matched = targets.find(([, words]) => words.some((word) => q.includes(word)));
   if (matched) {
     switchTab(matched[0]);
-    if (matched[0] === "input" && /词典|词库|学习记录|dictionary/.test(q)) {
+    if (matched[0] === "input" && /词典|词库|词频|学习记录|dictionary/.test(q)) {
       const dictionary = document.getElementById("personal-dictionary") as HTMLDetailsElement | null;
       if (dictionary) { dictionary.open = true; dictionary.scrollIntoView({ block: "nearest" }); }
     }
@@ -722,6 +725,9 @@ document.getElementById("scheme-group")!.addEventListener("click", (e) => {
 // Input Behavior Switches & Page Size
 document.getElementById("sw-mixed")!.addEventListener("change", (e) => {
   void save({ mixedInput: (e.target as HTMLInputElement).checked });
+});
+document.getElementById("sw-fuzzy")!.addEventListener("change", (e) => {
+  void save({ fuzzyInitials: (e.target as HTMLInputElement).checked });
 });
 document.getElementById("sw-punct")!.addEventListener("change", (e) => {
   void save({ chinesePunctuation: (e.target as HTMLInputElement).checked });

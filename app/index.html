@@ -196,6 +196,11 @@
                   <input id="sw-mixed" class="ui-switch" type="checkbox" checked />
                 </label>
 
+                <label class="setting-row" data-search="模糊音 全拼 小鹤双拼 n l z zh c ch s sh">
+                  <span class="setting-label">首音模糊音 <small>n/l、z/zh、c/ch、s/sh</small></span>
+                  <input id="sw-fuzzy" class="ui-switch" type="checkbox" />
+                </label>
+
                 <label class="setting-row" data-search="中文标点 punctuation">
                   <span class="setting-label">中文标点</span>
                   <input id="sw-punct" class="ui-switch" type="checkbox" checked />
@@ -265,6 +270,11 @@
               <div class="dictionary-toolbar"><button id="dictionary-reload" class="mini-pill" type="button">重新读取</button><span id="dictionary-status" class="dictionary-status" role="status" aria-live="polite">展开后读取本机词典</span></div>
               <p id="dictionary-error" class="dictionary-error" role="alert" hidden></p>
               <ul id="dictionary-list" class="dictionary-list" aria-label="个人词典"></ul>
+              <p class="dictionary-help">个人词典和词频仅保存在本机。选用两次后提高排序，连续 30 天未用则取消加权。忘记词频会保留手动添加的词条。</p>
+              <form id="forget-form" class="dictionary-form" autocomplete="off">
+                <label>要重置的词语<input id="forget-word" type="text" required maxlength="128" placeholder="例如：净空" /></label>
+                <button id="forget-frequency" class="mini-pill" type="submit" disabled>忘记词频</button>
+              </form>
               <div class="dictionary-learning"><button id="dictionary-clear-learning" class="mini-pill" type="button" disabled>清空词频学习记录</button>
                 <div id="dictionary-clear-confirm" class="dictionary-confirm" hidden><p>这会清空自动记录的词频，个人词典中的词语会保留。清空后无法撤销。</p><button id="dictionary-clear-yes" class="mini-pill" type="button">确认清空学习</button><button id="dictionary-clear-no" class="mini-pill" type="button">取消</button></div>
               </div>
@@ -432,7 +442,7 @@
                 <div id="pairing-devices" aria-live="polite"></div>
                 <button id="pairing-mode" class="mini-pill" type="button" hidden>切换到旧版连接（v1）</button>
                 <button id="pairing-bootstrap" class="mini-pill" type="button">导出配对引导摘要</button>
-                <label class="setting-row"><span>配对后同步新复制内容</span><input id="pairing-auto-send" type="checkbox" class="ui-switch" checked /></label>
+                <p class="dictionary-help">配对后默认手动发送。需要自动共享时，请单独开启「自动发送新复制」。</p>
               </section>
               <dialog id="pairing-dialog" class="pairing-dialog" aria-labelledby="pairing-title">
                 <h2 id="pairing-title">连接你的手机</h2>
@@ -515,6 +525,7 @@
                     </details>
                   </fieldset>
                   <fieldset><legend>语音识别</legend>
+                    <label class="ai-delete-key"><input id="ai-speech-enabled" type="checkbox" />允许联网语音识别与口述输入</label>
                     <label>服务商<select id="ai-speech-provider"><option value="openai">OpenAI</option><option value="gemini">Gemini</option></select></label>
                     <label>语音 API Key <span id="ai-speech-key-state" class="ai-field-note">未保存</span><input id="ai-speech-key" type="password" maxlength="8192" autocomplete="new-password" placeholder="与文字 Key 独立保存，不会回填" /></label>
                     <label class="ai-delete-key"><input id="ai-clear-speech-key" type="checkbox" />删除当前所选服务地址的语音 Key</label>
@@ -555,7 +566,7 @@
             <div class="settings-list-card">
               <div class="setting-row">
                 <span class="setting-label">当前版本</span>
-                <span class="setting-value-tag">v0.7.8 (Windows x64 · TSF + Tauri v2 · 云玻浮岛)</span>
+                <span class="setting-value-tag">v0.7.9 (Windows x64 · TSF + Tauri v2 · 云玻浮岛)</span>
               </div>
               <div class="setting-row">
                 <span class="setting-label">核心特性</span>

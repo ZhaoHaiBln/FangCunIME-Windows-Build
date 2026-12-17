@@ -125,6 +125,15 @@ inline const SharpIme::WinPalette& sharpPalette(SkinPreset skin, bool dark) {
     return dark ? spec.dark : spec.light;
 }
 
+// Preserve the skin hue when legible. A tint used as a label may otherwise
+// disappear against its own candidate plate, particularly on glass skins.
+inline ColorArgb readableCandidateInk(ColorArgb preferred, ColorArgb surface) {
+    const float bg = surface.relativeLuminance();
+    const float fg = ColorArgb::lerp(surface, preferred, preferred.a / 255.f).relativeLuminance();
+    if ((std::max(bg, fg) + .05f) >= 4.5f * (std::min(bg, fg) + .05f)) return preferred;
+    return ColorArgb::fromHex(bg > .179f ? 0xFF000000 : 0xFFFFFFFF);
+}
+
 inline FangCunColors skinColors(SkinPreset skin, bool dark) {
     const auto& palette = sharpPalette(skin, dark);
     const auto color = ColorArgb::fromHex;

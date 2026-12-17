@@ -6,7 +6,7 @@
 namespace fangcun::CandidateRanker {
 
 int64_t score(const DictionaryEntry& entry, std::string_view input, int32_t userCount) {
-    const int64_t learned = static_cast<int64_t>(std::clamp(userCount, 0, 1000)) * 100'000'000'000'000LL;
+    const int64_t learned = static_cast<int64_t>(std::clamp(userCount, 1, 1000) - 1) * 100'000'000'000'000LL;
     const int64_t exact = (entry.code == input) ? 1'000'000'000'000'000'000LL : 0LL;
     const int64_t dictionary = std::max<int64_t>(0, entry.weight) * 128LL;
     const int64_t shorterFirst = 100 - std::clamp(entry.len, 0, 100);

@@ -28,7 +28,25 @@ function validResult(value: unknown): PersonalWord[] {
   }
   return value;
 }
+const forgetWord = node<HTMLInputElement>("forget-word");
+forgetWord.addEventListener("input", updateControls);
+node("forget-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const word = forgetWord.value.trim();
+  if (!native || !loaded || busy || disposed || !word) return;
+  busy = true; error.hidden = true; status.textContent = "正在重置词频…"; updateControls();
+  try {
+    const removed = await invoke<boolean>("personal_dict_forget", { text: word });
+    if (disposed) return;
+    status.textContent = removed ? "已忘记「" + word + "」的词频" : "没有找到该词的学习记录";
+    if (removed) forgetWord.value = "";
+  } catch (failure) {
+    if (!disposed) { status.textContent = "重置失败，请重试"; showError(failure); }
+  } finally { busy = false; if (!disposed) updateControls(); }
+});
 function updateControls(): void {
+  forgetWord.disabled = busy;
+  node<HTMLButtonElement>("forget-frequency").disabled = !native || !loaded || busy || !forgetWord.value.trim();
   panel.setAttribute("aria-busy", String(busy));
   text.disabled = busy;
   spelling.disabled = busy;

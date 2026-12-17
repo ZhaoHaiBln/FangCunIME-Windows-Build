@@ -63,7 +63,7 @@ const Lexicon& lexicon() {
             "computer", "mobile", "device", "network", "internet", "browser", "website", "page", "link", "email", "address", "account",
             "password", "code", "data", "local", "cloud", "online", "offline", "update", "version", "install", "download", "upload", "settings",
             "button", "menu", "window", "error", "test", "debug", "release", "project", "meeting", "plan", "task", "note", "list",
-            "Android", "AI", "App", "ChatGPT", "OpenAI", "API", "CPU", "GPU", "USB", "WiFi", "PDF", "URL", "OK"
+            "Revit", "AutoCAD", "BIM", "CAD", "Android", "AI", "App", "ChatGPT", "OpenAI", "API", "CPU", "GPU", "USB", "WiFi", "PDF", "URL", "OK"
         };
 
         for (const char* w : rawWords) {

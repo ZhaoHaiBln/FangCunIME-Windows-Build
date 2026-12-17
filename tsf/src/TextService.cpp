@@ -318,7 +318,7 @@ STDMETHODIMP TextService::ActivateEx(ITfThreadMgr* ptim, TfClientId tid, DWORD d
                     if (msgHwnd_) {
                         PostMessageW(msgHwnd_, WM_ASYNC_CANDIDATES, 0, 0);
                     }
-                });
+                }, settings_.fuzzyInitials);
         },
         [this](std::string_view text) {
             if (engine_) engine_->learn(text);
@@ -653,6 +653,7 @@ void TextService::togglePunctuationMode() {
 }
 
 void TextService::applySettings(const AppSettings& newSettings) {
+    const bool fuzzyChanged = settings_.fuzzyInitials != newSettings.fuzzyInitials;
     bool schemeChanged = (settings_.scheme != newSettings.scheme);
     if (settings_.shiftToggleEnglish != newSettings.shiftToggleEnglish) shiftTap_.reset();
     settings_ = newSettings;
@@ -684,6 +685,9 @@ void TextService::applySettings(const AppSettings& newSettings) {
                 settings_.firstCandidateSize,
                 settings_.typingGlow);
         }
+    }
+    if (fuzzyChanged && keyHandler_ && activeContext_ && !keyHandler_->composing().empty()) {
+        applyKeyAction(activeContext_, keyHandler_->refreshCandidates());
     }
     updateLanguageBar();
 }
@@ -913,6 +917,7 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* pic, WPARAM wParam, LPARAM l
         return S_OK;
     }
     *pfEaten = (keyHandler_->shouldEatKey(ki) || fullWidthDirectKey(ki, settings_)) ? TRUE : FALSE;
+    if (!*pfEaten) keyHandler_->observePassThrough(ki);
     return S_OK;
 }
 
@@ -935,6 +940,7 @@ STDMETHODIMP TextService::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lPara
         return S_OK;
     }
     if (!keyHandler_->shouldEatKey(ki)) {
+        keyHandler_->observePassThrough(ki);
         if (fullWidthDirectKey(ki, settings_)) {
             KeyAction direct;
             direct.commitText = true;

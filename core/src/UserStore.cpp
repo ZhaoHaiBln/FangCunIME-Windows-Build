@@ -224,17 +224,24 @@ bool UserStore::ensureOpen() {
     return true;
 }
 
-std::unordered_map<std::string, int32_t> UserStore::allFrequencies() {
+std::unordered_map<std::string, int32_t> UserStore::allFrequencies(int64_t nowMs, int64_t* expiresAt) {
+    if (expiresAt) *expiresAt = INT64_MAX;
     std::lock_guard<std::mutex> lock(mutex_);
     std::unordered_map<std::string, int32_t> out;
     if (!ensureOpen()) return out;
 
     sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(db_, "SELECT text, count FROM user_freq", -1, &stmt, nullptr) != SQLITE_OK) {
+    if (sqlite3_prepare_v2(db_, "SELECT text, count, updatedAt FROM user_freq", -1, &stmt, nullptr) != SQLITE_OK) {
         return out;
     }
     while (sqlite3_step(stmt) == SQLITE_ROW) {
         const unsigned char* t = sqlite3_column_text(stmt, 0);
+        const auto updated = sqlite3_column_int64(stmt, 2);
+        if (nowMs > 0) {
+            if (updated > nowMs || updated < nowMs - kLearningWindowMs) continue;
+            if (expiresAt && updated + kLearningWindowMs < *expiresAt)
+                *expiresAt = updated + kLearningWindowMs;
+        }
         int32_t c = sqlite3_column_int(stmt, 1);
         if (t) out[reinterpret_cast<const char*>(t)] = c;
     }
@@ -265,8 +272,10 @@ bool UserStore::incrementFrequency(std::string_view text, int64_t timestampMs) {
 
     if (ok) {
         sqlite3_stmt* upd = nullptr;
-        if (sqlite3_prepare_v2(db_, "UPDATE user_freq SET count = count + 1, updatedAt = ? WHERE text = ?", -1, &upd, nullptr) == SQLITE_OK) {
+        if (sqlite3_prepare_v2(db_, "UPDATE user_freq SET count = CASE WHEN updatedAt < ?3 OR updatedAt > ?1 "
+                                    "THEN 1 ELSE count + 1 END, updatedAt = ?1 WHERE text = ?2", -1, &upd, nullptr) == SQLITE_OK) {
             sqlite3_bind_int64(upd, 1, timestampMs);
+            sqlite3_bind_int64(upd, 3, timestampMs - kLearningWindowMs);
             sqlite3_bind_text(upd, 2, text.data(), static_cast<int>(text.size()), SQLITE_STATIC);
             if (sqlite3_step(upd) != SQLITE_DONE) ok = false;
             sqlite3_finalize(upd);
@@ -275,8 +284,9 @@ bool UserStore::incrementFrequency(std::string_view text, int64_t timestampMs) {
         }
     }
 
-    sqlite3_exec(db_, ok ? "COMMIT;" : "ROLLBACK;", nullptr, nullptr, nullptr);
-    return ok;
+    if (ok && sqlite3_exec(db_, "COMMIT;", nullptr, nullptr, nullptr) == SQLITE_OK) return true;
+    sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
+    return false;
 }
 
 bool UserStore::clearLearning() {

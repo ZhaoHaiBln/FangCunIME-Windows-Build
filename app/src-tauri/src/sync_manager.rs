@@ -46,6 +46,8 @@ struct Stored {
     sender_name: String,
     enabled: bool,
     auto_send: bool,
+    #[serde(default)]
+    auto_send_opt_in: bool,
     key: String,
     token: String,
     receive: ReceiveState,
@@ -62,6 +64,7 @@ impl Stored {
             sender_name: "我的电脑".to_string(),
             enabled: false,
             auto_send: false,
+            auto_send_opt_in: false,
             key: String::new(),
             token: String::new(),
             receive: ReceiveState::default(),
@@ -76,6 +79,10 @@ impl Stored {
         let endpoint = Endpoint::new(&self.server, &self.topic).map_err(safe_protocol)?;
         self.server = endpoint.server;
         self.topic = endpoint.topic;
+        // Earlier QR invitations preselected automatic sending without a separate opt-in.
+        if self.topic.starts_with("fc2_") && !self.auto_send_opt_in {
+            self.auto_send = false;
+        }
         Payload::new(&self.sender_id, &self.sender_name, "校验", now).map_err(safe_protocol)?;
         validate_token(&self.token, false)?;
         if !self.key.is_empty() {
@@ -217,7 +224,10 @@ impl ShareManager {
             (guard.stored.enabled, guard.stored.sender_name.clone(),
              guard.stored.server == crate::pairing::SERVER && guard.stored.topic == topic && guard.stored.token == token && guard.stored.key == key)
         };
-        if unchanged { return Ok(()); }
+        if unchanged {
+            if newly_paired && !was_enabled { self.set_enabled(app, true)?; }
+            return Ok(());
+        }
         self.save(app, ShareDraft { server: crate::pairing::SERVER.into(), topic: topic.into(), sender_name: name, token: Some(token.into()), key: Some(key.into()) })?;
         self.set_enabled(app, was_enabled || newly_paired)?;
         Ok(())
@@ -254,6 +264,7 @@ impl ShareManager {
                     sender_name: "我的电脑".into(),
                     enabled: false,
                     auto_send: false,
+                    auto_send_opt_in: false,
                     key: String::new(),
                     token: String::new(),
                     receive: ReceiveState::default(),
@@ -272,6 +283,7 @@ impl ShareManager {
                     sender_name: "我的电脑".into(),
                     enabled: false,
                     auto_send: false,
+                    auto_send_opt_in: false,
                     key: String::new(),
                     token: String::new(),
                     receive: ReceiveState::default(),
@@ -482,6 +494,7 @@ impl ShareManager {
             self.writable(&guard)?;
             let mut next = guard.stored.clone();
             next.auto_send = enabled;
+            next.auto_send_opt_in = enabled;
             was_enabled = next.enabled;
             stop(&mut guard);
             if let Err(message) = write_store(&self.path, &next) {
@@ -1004,6 +1017,8 @@ fn apply_draft(current: &Stored, draft: ShareDraft) -> Result<Stored, String> {
     if old_scope != (next.server.clone(), next.topic.clone(), next.key.clone()) {
         next.receive = ReceiveState::default();
         next.gap = false;
+        next.auto_send = false;
+        next.auto_send_opt_in = false;
     }
     next.enabled = false;
     Ok(next)
@@ -1142,6 +1157,25 @@ mod tests {
             token: None,
             key: None,
         }
+    }
+
+    #[test]
+    fn legacy_qr_requires_explicit_opt_in_while_manual_pairing_keeps_its_choice() {
+        let mut legacy = Stored::fresh().unwrap();
+        legacy.auto_send = true;
+        let mut value = serde_json::to_value(&legacy).unwrap();
+        value.as_object_mut().unwrap().remove("autoSendOptIn");
+        let mut loaded: Stored = serde_json::from_value(value).unwrap();
+        loaded.validate(now_ms()).unwrap();
+        assert!(loaded.auto_send);
+        loaded.topic = "fc2_example_topic".into();
+        loaded.validate(now_ms()).unwrap();
+        assert!(!loaded.auto_send);
+        loaded.auto_send_opt_in = true;
+        loaded.auto_send = true;
+        loaded.validate(now_ms()).unwrap();
+        assert!(loaded.auto_send);
+        assert!(!apply_draft(&loaded, draft("https://another.example")).unwrap().auto_send);
     }
 
     #[test]

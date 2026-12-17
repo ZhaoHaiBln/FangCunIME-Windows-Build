@@ -228,14 +228,13 @@ impl PairingManager {
         share: &Arc<ShareManager>,
         action: &str,
         device_id: Option<&str>,
-        auto_send: bool,
     ) -> Result<Value, String> {
         if self.owner.is_none() {
             return Err("设备配对由另一个方寸窗口管理".into());
         }
         let _guard = self.gate.lock().await;
         let result = match action {
-            "add" => self.add(app, share, auto_send).await,
+            "add" => self.add(app, share).await,
             "cancel" => self.cancel().await,
             "legacy" => self.switch_mode(app, share, true).await,
             "paired" => self.switch_mode(app, share, false).await,
@@ -256,7 +255,6 @@ impl PairingManager {
         &self,
         app: &AppHandle,
         share: &Arc<ShareManager>,
-        auto_send: bool,
     ) -> Result<(), String> {
         let mut record = load_record()?.unwrap_or(Value::Null);
         if record.is_null() {
@@ -298,7 +296,7 @@ impl PairingManager {
             Some(&json!({"id":invitation,"auth":crypto::hash(&secret),"expires":expires})),
         )
         .await?;
-        record["invitation"] = json!({"id":invitation,"secret":secret,"expires":expires,"code":code,"autoSend":auto_send});
+        record["invitation"] = json!({"id":invitation,"secret":secret,"expires":expires,"code":code});
         save_record(&record)?;
         self.status("请用安卓方寸扫码；二维码约 3 分钟内有效");
         Ok(())
@@ -414,8 +412,8 @@ impl PairingManager {
             Err(error) => return Err(error),
         };
         if status["state"] == "committed" && inv["committed"] != true {
+            share.set_auto_send(app, false)?;
             share.set_enabled(app, true)?;
-            share.set_auto_send(app, inv["autoSend"] == true)?;
             record["invitation"]["committed"] = json!(true);
             record["invitation"]["secret"] = Value::Null;
             record["invitation"]["code"] = Value::Null;
@@ -463,8 +461,8 @@ impl PairingManager {
             .await?;
             record["manifest"] = json!(next);
             save_record(&record)?;
+            share.set_auto_send(app, false)?;
             share.install_pairing(app, &record, true)?;
-            share.set_auto_send(app, inv["autoSend"] == true)?;
             record["invitation"]["committed"] = json!(true);
             record["invitation"]["secret"] = Value::Null;
             record["invitation"]["code"] = Value::Null;

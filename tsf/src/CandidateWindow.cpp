@@ -477,7 +477,7 @@ void CandidateWindow::recomputeHeaderBudget() {
     const wchar_t* indexFont = !customSkin_ || mono ? L"Consolas" : kUiFontFamily;
     const std::array<std::wstring_view, 3> fonts{candidateFont, codeFont, indexFont};
     const float firstSize = desktopFirstCandidateSize(firstCandidateSize_);
-    const float indexSize = 11.0f;
+    const float indexSize = std::clamp(firstSize * .7f, 12.0f, 14.0f);
     // An imported file can change the effective face or scale without changing the base.
     if (lastBudgetSkin_ == skin_ && lastBudgetFirstSize_ == firstCandidateSize_ &&
         lastBudgetDpi_ == dpi_ && lastBudgetFonts_ == fonts &&
@@ -506,7 +506,7 @@ void CandidateWindow::recomputeHeaderBudget() {
     makeFormat(static_cast<float>(HeaderMetricsSpec::kCodeSp + 1), DWRITE_FONT_WEIGHT_MEDIUM, &codeFormat_, codeFont);
     makeFormat(firstSize, DWRITE_FONT_WEIGHT_MEDIUM, &primaryFormat_, candidateFont);
     makeFormat(firstSize, DWRITE_FONT_WEIGHT_NORMAL, &secondaryFormat_, candidateFont);
-    makeFormat(indexSize, DWRITE_FONT_WEIGHT_NORMAL, &indexFormat_, indexFont);
+    makeFormat(indexSize, DWRITE_FONT_WEIGHT_MEDIUM, &indexFormat_, indexFont);
 
     const DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
     for (auto* format : {primaryFormat_, secondaryFormat_}) {
@@ -570,6 +570,11 @@ void CandidateWindow::computePageBounds(
 
 void CandidateWindow::recalculateSize() {
     if (!hwnd_) return;
+    // WM_LBUTTONDOWN can precede the scheduled WM_PAINT after paging.
+    // Never map a click using rectangles for the previous words or DPI.
+    candidateRects_.clear();
+    candidateIndices_.clear();
+    prevPageRect_ = nextPageRect_ = settingsRect_ = RECT{};
     ensureFactories();
     visibleCode_.clear();
     visibleCodeWidthDp_ = 0.0f;
@@ -875,6 +880,7 @@ LRESULT CALLBACK CandidateWindow::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
 
 void CandidateWindow::onLButtonDown(int x, int y) {
     POINT pt{x, y};
+    if (candidateRects_.empty() && !pending_ && !toastActive_) UpdateWindow(hwnd_);
     if (onOpenSettings_ && PtInRect(&settingsRect_, pt)) {
         onOpenSettings_();
         return;
@@ -987,10 +993,10 @@ void CandidateWindow::onPaint() {
     // Cloud Glass stock palette, or exact imported .fcskin colors with refined
     // floating-island geometry. Phone key textures never stretch across desktop rows.
     const auto background = role(skin::ColorRole::CandidateBackground, 0xFFFAF8F5, 0xFF131826);
-    const auto ink = role(skin::ColorRole::CandidateText, 0xFF1C1917, 0xFFF4F6FB);
-    const auto muted = role(skin::ColorRole::Muted, 0xFF6D655E, 0xFF9BA7BE);
+    const auto ink = readableCandidateInk(role(skin::ColorRole::CandidateText, 0xFF1C1917, 0xFFF4F6FB), background);
+    const auto muted = readableCandidateInk(role(skin::ColorRole::Muted, 0xFF6D655E, 0xFF9BA7BE), background);
     const auto selection = role(skin::ColorRole::Selection, 0xFFD83B12, 0xFFE64820);
-    const auto selectedInk = role(skin::ColorRole::OnSelection, 0xFFFFFFFF, 0xFFFFFFFF);
+    const auto selectedInk = custom ? readableCandidateInk(custom->color(skin::ColorRole::OnSelection), selection) : color(0xFFFFFFFF);
     const auto border = role(skin::ColorRole::Border, 0xFFD8DCE6, 0xFF313D56);
     const auto backgroundTop = color(darkMode_ ? 0xFF1C2336 : 0xFFFFFFFF);
     const auto backgroundBottom = color(darkMode_ ? 0xFF0F131F : 0xFFF2F4F8);

@@ -49,7 +49,8 @@ public:
     DictionaryLookup lookup(
         std::string_view input,
         InputScheme scheme,
-        const std::atomic<bool>* cancelFlag = nullptr);
+        const std::atomic<bool>* cancelFlag = nullptr,
+        bool wordsOnly = false);
 
     std::vector<DictionaryEntry> query(
         std::string_view input,

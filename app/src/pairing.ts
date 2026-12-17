@@ -65,7 +65,7 @@ export function initPairing(): void {
   const action = async (name: string, deviceId: string | null = null): Promise<void> => {
     if (busy) return; busy = true; add.disabled = true;
     try {
-      const value = await invoke<PairingState>("pairing_action", { action: name, deviceId, autoSend: (document.getElementById("pairing-auto-send") as HTMLInputElement).checked });
+      const value = await invoke<PairingState>("pairing_action", { action: name, deviceId });
       if (name === "add" && !dialog.open) dialog.showModal();
       render(value);
     } catch (error) { status.textContent = typeof error === "string" ? error : "设备操作未完成，请重试"; }

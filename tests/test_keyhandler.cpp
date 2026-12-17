@@ -205,6 +205,59 @@ int runKeyHandlerTests() {
                   "Long input must keep its tail with logarithmic rather than per-character font measurements");
     }
 
+    {
+        DeferredInputFixture f;
+        f.type('w'); f.type('o'); f.press(0x08);
+        KH_ASSERT(!f.reply(0, {"旧"}).handled, "A stale result with identical input must be ignored");
+        f.handler.setPageSize(9);
+        f.reply(2, {"一","二","三","四","五","六","七","八","九","十"});
+        KH_ASSERT(!f.handler.selectCandidateIndex(9).handled, "Reject the next page");
+        const auto ninth = f.handler.selectCandidateIndex(8);
+        KH_ASSERT(ninth.textToCommit == "九" && !f.handler.selectCandidateIndex(8).handled, "Click ninth exactly once");
+        f.accept(ninth);
+        KH_ASSERT(f.learned.size() == 1, "Duplicate clicks must not discard the receipt");
+        f.type('w'); f.type('9');
+        const auto missing = f.reply(3, {"我"});
+        KH_ASSERT(missing.textToCommit == "我9", "Queued digit must survive a short page");
+        f.accept(missing);
+        f.type('w'); f.reply(4, {"我","窝","哦"});
+        f.handler.setPageStarts({0,2});
+        const auto literal = f.type('3');
+        KH_ASSERT(literal.textToCommit == "我3", "A hidden candidate cannot steal a digit");
+        f.accept(literal);
+    }
+    {
+        DeferredInputFixture f;
+        f.type('m'); f.type('m');
+        KH_ASSERT(f.reply(1, {"面","mm"}).candidates.front() == "面", "No unit boost outside numbers");
+        f.press(0x1B);
+        f.handler.observePassThrough({'0','0'});
+        f.handler.observePassThrough({0x20});
+        f.type('m'); f.type('m');
+        KH_ASSERT(f.reply(3, {"面","mm"}).candidates.front() == "mm", "250 mm");
+        f.press(0x1B);
+        f.type('r'); f.press(0x20); f.type('2'); f.type('5'); f.type('0'); f.press(0x20); f.type('m'); f.type('m');
+        const auto prefix = f.reply(4, {"Revit"});
+        KH_ASSERT(prefix.textToCommit == "Revit 250 " && prefix.compositionText == "mm", "Keep digits and spaces during replay");
+        f.accept(prefix);
+        KH_ASSERT(f.reply(5, {"面","mm"}).candidates.front() == "mm", "Keep unit context during replay");
+    }
+    {
+        for (uint32_t i = 0; i <= 255; ++i) {
+            const auto plate = ColorArgb::fromHex(0xff000000 | (0x010101 * i));
+            const auto readable = readableCandidateInk(plate, plate);
+            const auto a = plate.relativeLuminance(), b = readable.relativeLuminance();
+            KH_ASSERT((std::max(a,b)+.05f) / (std::min(a,b)+.05f) >= 4.5f, "Readable digit contrast");
+        }
+        const auto ink = ColorArgb::fromHex(0xff283141);
+        KH_ASSERT(readableCandidateInk(ink, ColorArgb::fromHex(0xffffffff)).toColorRef() == ink.toColorRef(),
+                  "Keep skin colors with sufficient contrast");
+        DeferredInputFixture f;
+        f.handler.setPageSize(7);
+        f.type('w'); f.reply(0, {"一","二","三","四","五","六","七","八"});
+        const auto seventh = f.handler.selectCandidateIndex(6);
+        KH_ASSERT(seventh.textToCommit == "七", "Seventh mouse target");
+    }
     uint64_t lastQuerySession = 0;
     std::string lastQueryInput;
     std::vector<std::string> learned;
@@ -450,7 +503,7 @@ int runKeyHandlerTests() {
         KeyInput digit3{'3', '3', false, false, false, false, false};
         KeyInput digit4{'4', '4', false, false, false, false, false};
         KH_ASSERT(handler.shouldEatKey(digit3), "Digit 3 on page 1 should be eaten");
-        KH_ASSERT(!handler.shouldEatKey(digit4), "Digit 4 on page 1 (only 3 items) should pass through");
+        KH_ASSERT(handler.shouldEatKey(digit4), "Out-of-page literal must not replace the preedit");
 
         // '-' flips back to page 0
         auto actPage0 = handler.onKeyDown(pagePrev);
@@ -504,9 +557,9 @@ int runKeyHandlerTests() {
                       "A next-page click starts at the first index of the next configured page");
             KH_ASSERT(fixture.handler.movePage(1).selectedIndex == static_cast<int>(pageSize),
                       "The next action on the last page cannot move the selection");
-            KH_ASSERT(!fixture.handler.shouldEatKey({'3', '3'}) &&
+            KH_ASSERT(fixture.handler.shouldEatKey({'3', '3'}) &&
                           !fixture.handler.selectCandidateIndex(pageSize + 2).commitText,
-                      "A partial last page ignores a number or click beyond its candidates");
+                      "A partial page handles literal digits and rejects clicks outside the page");
             const auto mouseCommit = fixture.handler.selectCandidateIndex(pageSize + 1);
             KH_ASSERT(mouseCommit.commitText && mouseCommit.textToCommit == words.back(),
                       "The second mouse target on the last page maps to its global index");
@@ -608,14 +661,14 @@ int runKeyHandlerTests() {
         KH_ASSERT(fixture.handler.totalPages() == 3 &&
                       fixture.handler.pageStart() == 0 && fixture.handler.pageEnd() == 4,
                   "KeyHandler adopts variable page boundaries for the active candidate list");
-        KH_ASSERT(fixture.handler.shouldEatKey({'4', '4'}) && !fixture.handler.shouldEatKey({'5', '5'}),
-                  "Digits beyond the shorter first page are not accepted");
+        KH_ASSERT(fixture.handler.shouldEatKey({'4', '4'}) && fixture.handler.shouldEatKey({'5', '5'}),
+                  "Handle digits even on short pages to preserve the draft");
         KH_ASSERT(fixture.handler.movePage(1).selectedIndex == 4 &&
                       fixture.handler.currentPage() == 1 &&
                       fixture.handler.pageStart() == 4 && fixture.handler.pageEnd() == 11,
                   "Next page jumps to the exact start of page 2");
-        KH_ASSERT(fixture.handler.shouldEatKey({'7', '7'}) && !fixture.handler.shouldEatKey({'8', '8'}),
-                  "Full second page accepts digits 1..7 only");
+        KH_ASSERT(fixture.handler.shouldEatKey({'7', '7'}) && fixture.handler.shouldEatKey({'8', '8'}),
+                  "Handle shortcuts and literals on a full second page");
         KH_ASSERT(fixture.handler.movePage(1).selectedIndex == 11 &&
                       fixture.handler.movePage(-1).selectedIndex == 4 &&
                       fixture.handler.movePage(-1).selectedIndex == 0,

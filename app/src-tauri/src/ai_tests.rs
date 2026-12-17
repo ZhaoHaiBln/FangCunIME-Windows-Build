@@ -66,6 +66,7 @@ impl SecretCipher for TestCipher {
 fn draft(snapshot: &AiSnapshot) -> AiDraft {
     AiDraft {
         enabled: true,
+        speech_enabled: true,
         text: snapshot.text.clone(),
         speech: snapshot.speech.clone(),
         text_key: None,
@@ -87,12 +88,28 @@ fn defaults_are_disabled_and_never_claim_credentials_or_create_a_config() {
     let manager = directory.manager();
     let snapshot = manager.get_config().unwrap();
     assert!(!snapshot.enabled);
+    assert!(!snapshot.speech_enabled);
     assert!(!snapshot.text_key_saved);
     assert!(!snapshot.speech_key_saved);
     assert_eq!(snapshot.text.model, "deepseek-flash");
     assert_eq!(snapshot.speech.model, "gpt-transcribe");
     assert!(!manager.path.exists());
     assert!(manager.prepare(Role::Text).is_err());
+}
+
+#[test]
+fn disabling_speech_keeps_keys_and_text_available() {
+    let directory = Directory::new();
+    let manager = directory.manager();
+    let snapshot = manager.get_config().unwrap();
+    let mut next = draft(&snapshot);
+    next.text_key = Some("mock-text".into());
+    next.speech_key = Some("mock-speech".into());
+    next.speech_enabled = false;
+    let saved = manager.save_config(next, &snapshot.revision).unwrap();
+    assert!(saved.speech_key_saved && !saved.speech_enabled);
+    assert!(manager.prepare(Role::Text).is_ok());
+    assert!(manager.prepare(Role::Speech).is_err());
 }
 
 #[test]

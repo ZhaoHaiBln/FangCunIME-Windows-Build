@@ -93,6 +93,7 @@ public:
     KeyAction resetContext();
 
     // Called on WM_KEYDOWN / ITfKeyEventSink::OnTestKeyDown + OnKeyDown
+    void observePassThrough(const KeyInput& key);
     bool shouldEatKey(const KeyInput& key) const;
     KeyAction onKeyDown(const KeyInput& key);
 
@@ -142,6 +143,7 @@ private:
         size_t digitIndex = 0;
         std::string punctuation;
         std::deque<KeyInput> deferred;
+        bool afterNumber = false;
     };
     struct PendingCommit {
         uint64_t receipt = 0;
@@ -173,6 +175,7 @@ private:
 
     InputScheme scheme_ = InputScheme::Flypy;
     bool mixedInput_ = true;
+    bool afterNumber_ = false;
     bool englishMode_ = false;
     bool chinesePunctuation_ = true;
     bool capsLockBypass_ = true;

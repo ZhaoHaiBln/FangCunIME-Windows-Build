@@ -36,7 +36,8 @@ public:
     UserStore& operator=(const UserStore&) = delete;
 
     // User frequency learning
-    std::unordered_map<std::string, int32_t> allFrequencies();
+    static constexpr int64_t kLearningWindowMs = 30LL * 24 * 60 * 60 * 1000;
+    std::unordered_map<std::string, int32_t> allFrequencies(int64_t nowMs = 0, int64_t* expiresAt = nullptr);
     bool incrementFrequency(std::string_view text, int64_t timestampMs);
     bool clearLearning();
 

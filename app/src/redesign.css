@@ -181,6 +181,7 @@
 .dictionary-card > summary { cursor: pointer; font-size: 13px; font-weight: 600; }
 .dictionary-help { color: var(--text-secondary); font-size: 12px; line-height: 1.7; margin: 10px 0; }
 .dictionary-form { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.4fr) auto; gap: 8px; align-items: end; }
+.dictionary-form:has(#forget-word) { grid-template-columns: minmax(0,1fr) auto; }
 .dictionary-form label { min-width: 0; font-size: 12px; }
 .dictionary-form input { margin-top: 5px; width: 100%; min-width: 0; padding: 8px; font: inherit; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface-elevated); color: var(--text); user-select: text; }
 .dictionary-form button { min-height: 34px; }

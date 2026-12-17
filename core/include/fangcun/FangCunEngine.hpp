@@ -40,7 +40,8 @@ public:
         std::string_view input,
         InputScheme scheme = InputScheme::Flypy,
         bool mixed = true,
-        const std::atomic<bool>* cancelFlag = nullptr);
+        const std::atomic<bool>* cancelFlag = nullptr,
+        bool fuzzyInitials = false);
 
     // Asynchronous lookup: cancels any previous in-flight query and invokes callback
     // on the worker thread only if generation still matches the latest request.
@@ -48,7 +49,8 @@ public:
         std::string input,
         InputScheme scheme,
         bool mixed,
-        QueryCallback callback);
+        QueryCallback callback,
+        bool fuzzyInitials = false);
 
     void cancelPendingQueries();
 
@@ -74,6 +76,7 @@ private:
         bool mixed = true;
         QueryCallback callback;
         std::shared_ptr<std::atomic<bool>> cancelFlag;
+        bool fuzzyInitials = false;
     };
 
     void workerLoop();
@@ -86,6 +89,8 @@ private:
     std::mutex freqMutex_;
     uint64_t learningRevision_ = 0;
     uint64_t cachedRevision_ = UINT64_MAX;
+    int64_t loadedAtMs_ = 0;
+    int64_t expiresAtMs_ = 0;
     std::unordered_map<std::string, int32_t> cachedFreqs_;
 
     std::atomic<bool> closed_{false};

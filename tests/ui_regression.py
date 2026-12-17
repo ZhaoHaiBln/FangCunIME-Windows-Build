@@ -100,6 +100,11 @@ MOCK = r"""
         ids.push(args.handler); listeners.set(args.event, ids); return ++serial;
       }
       if (command === 'plugin:event|unlisten') return null;
+      if (command === 'personal_dict_list') return [{text:'净空', spelling:'jing kong'}];
+      if (command === 'personal_dict_forget') return args.text === '净空';
+      if (command === 'pairing_snapshot' || command === 'pairing_action') {
+        return {devices:[],status:'测试配对',invitation:null};
+      }
       if (command === 'load_settings') return clone(fixture.settings);
       if (command === 'skin_library_snapshot' || command === 'skin_select') {
         if (command === 'skin_select') {
@@ -331,6 +336,31 @@ def altv_copy_rejection_and_success(browser):
         wait_count(page,"copy_clipboard_item",2)
         wait_count(page,"hide_clipboard_window",1)
         shot(page,"altv-copy-success")
+
+
+def input_and_pairing_defaults(browser):
+    with app(browser) as page:
+        expect(page.locator("#sw-fuzzy")).not_to_be_checked()
+        page.locator("#sw-fuzzy").check()
+        wait_count(page, "patch_settings", 1)
+        check(page.evaluate("window.__fixture.settings.fuzzyInitials === true"), "Fuzzy preference saved")
+        page.locator("#personal-dictionary summary").click()
+        expect(page.locator("#dictionary-list")).to_contain_text("净空")
+        page.locator("#forget-word").fill("净空")
+        page.locator("#forget-frequency").click()
+        expect(page.locator("#dictionary-status")).to_contain_text("已忘记")
+        expect(page.locator("#dictionary-list")).to_contain_text("净空")
+        check(count(page, "personal_dict_clear_learning") == 0, "Single reset must preserve other words")
+        shot(page, "dictionary-reset")
+        tab(page, "clipboard")
+        page.locator("#clip-shared-tab").click()
+        expect(page.locator("#share-auto")).not_to_be_checked()
+        expect(page.locator("#pairing-card")).to_contain_text("默认手动发送")
+        page.locator("#pairing-add").click()
+        expect(page.locator("#pairing-dialog")).to_be_visible()
+        check(page.evaluate("window.__fixture.calls.some(c=>c.command==='pairing_action' && c.args.action==='add' && !('autoSend' in c.args))"),
+              "An invitation cannot opt in to automatic sending")
+        check(count(page, "clipboard_share_auto_send") == 0, "Pairing must not send automatic consent")
 
 
 def serial_saves_and_stale_event(browser):
@@ -571,6 +601,7 @@ def main():
             ("clipboard_keyboard_and_action_separation",keyboard_and_action_separation),
             ("clipboard_rejections_preserve_state",clipboard_rejections),
             ("altv_copy_failure_does_not_dismiss",altv_copy_rejection_and_success),
+            ("input_and_pairing_defaults",input_and_pairing_defaults),
             ("serial_saves_and_stale_settings_event",serial_saves_and_stale_event),
             ("save_rejection_restores_confirmed_mode",save_rejection),
             ("minimal_patches_preserve_other_window_edits",patches_preserve_other_window_fields),

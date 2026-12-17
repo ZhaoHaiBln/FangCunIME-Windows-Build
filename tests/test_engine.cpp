@@ -4,6 +4,7 @@
 #include "fangcun/InputScheme.hpp"
 #include "fangcun/MixedInput.hpp"
 
+#include "KeyHandler.hpp"
 #include <sqlite3.h>
 
 #include <algorithm>
@@ -130,6 +131,9 @@ int main() {
         FC_ASSERT(!unlearned.empty() && unlearned.front() == "我",
                   "Unlearned fixture ordering must follow dictionary weight");
         engine.learn("啊");
+        FC_ASSERT(engine.candidates("aa", InputScheme::Flypy, false).front() == "我",
+                  "One accidental selection must not override dictionary weight");
+        engine.learn("啊");
         for (int repeat = 0; repeat < 3; ++repeat) {
             const auto learned = engine.candidates("aa", InputScheme::Flypy, false);
             FC_ASSERT(!learned.empty() && learned.front() == "啊", "Warm frequency snapshot must reflect learning");
@@ -144,6 +148,14 @@ int main() {
         {
             UserStore companion(tempDataDir / "frequency-data");
             FC_ASSERT(companion.incrementFrequency("啊", 123), "Companion fixture learning failed");
+            FC_ASSERT(companion.incrementFrequency("啊", 124), "Old frequency fixture failed");
+            engine.reloadUserData();
+            FC_ASSERT(engine.candidates("aa", InputScheme::Flypy, false).front() == "我", "Expired boost");
+            const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+            FC_ASSERT(companion.incrementFrequency("啊", now) && companion.allFrequencies()["啊"] == 1,
+                      "The first new use should reset expired counts");
+            FC_ASSERT(companion.incrementFrequency("啊", now), "Second selection failed");
             const auto beforeRefresh = engine.candidates("aa", InputScheme::Flypy, false);
             FC_ASSERT(!beforeRefresh.empty() && beforeRefresh.front() == "我",
                       "External frequency changes wait for the authoritative refresh");
@@ -151,7 +163,7 @@ int main() {
             const auto externalLearned = engine.candidates("aa", InputScheme::Flypy, false);
             FC_ASSERT(!externalLearned.empty() && externalLearned.front() == "啊",
                       "Companion refresh must reload durable frequencies");
-            FC_ASSERT(companion.allFrequencies()["啊"] == 1,
+            FC_ASSERT(companion.allFrequencies()["啊"] == 2,
                       "Refreshing user data must not delete durable learning");
             FC_ASSERT(companion.clearLearning(), "Companion clear learning failed");
             engine.reloadUserData();
@@ -229,6 +241,47 @@ int main() {
         FC_ASSERT(containsText(pPinyin, "方寸测试"), "Personal word not found in Pinyin");
         auto pNine = engine.candidates("326428623744", InputScheme::NineKey, false);
         FC_ASSERT(containsText(pNine, "方寸测试"), "Personal word not found in NineKey");
+
+        FC_ASSERT(engine.candidates("Revit", InputScheme::Flypy, true).front() == "Revit", "Mixed Revit");
+        FC_ASSERT(engine.userStore().addPersonalWord("电缆桥架", "dian lan qiao jia", &errMsg), errMsg);
+        FC_ASSERT(engine.userStore().addPersonalWord("净空", "jing kong", &errMsg), errMsg);
+        FC_ASSERT(engine.candidates("dmljqnjx", InputScheme::Flypy, false).front() == "电缆桥架", "Flypy");
+        FC_ASSERT(engine.candidates("jingkong", InputScheme::Pinyin, false).front() == "净空", "Pinyin");
+        FC_ASSERT(engine.candidates("jkks", InputScheme::Flypy, false).front() == "净空", "Flypy");
+        FC_ASSERT(!containsText(engine.candidates("lihao", InputScheme::Pinyin, false), "你好"), "Fuzzy default");
+        FC_ASSERT(containsText(engine.candidates("lihao", InputScheme::Pinyin, false, nullptr, true), "你好"), "Fuzzy pinyin");
+        FC_ASSERT(containsText(engine.candidates("lihc", InputScheme::Flypy, false, nullptr, true), "你好"), "Fuzzy Flypy");
+
+        // Exercise the real dictionary, candidate merge and key state machine in one
+        // continuous Chinese-mode session. Digit 2 selects 桥架, Enter keeps raw mm.
+        {
+            uint64_t generation = 0;
+            tsf::KeyHandler keys(
+                [&](uint64_t gen, std::string, InputScheme, bool) { return generation = gen; },
+                [](std::string_view) {}, [] {});
+            keys.setScheme(InputScheme::Flypy);
+            std::string output;
+            for (char c : std::string("Revit 2024 de qnjx2jkks ui  250 mm\r")) {
+                tsf::KeyInput key{static_cast<uint32_t>(c), c};
+                if (!keys.shouldEatKey(key)) {
+                    keys.observePassThrough(key);
+                    output.push_back(c);
+                    continue;
+                }
+                auto action = keys.onKeyDown(key);
+                if (keys.candidatesPending()) {
+                    const auto input = keys.composing();
+                    action = keys.onAsyncCandidates(generation, input,
+                        engine.candidates(input, keys.scheme(), keys.mixedInput()));
+                }
+                if (action.commitText) {
+                    output += action.textToCommit;
+                    keys.acknowledgeCommit(action.commitReceipt, true);
+                }
+            }
+            FC_ASSERT(output == "Revit 2024 的桥架净空是 250 mm" && keys.composing().empty(),
+                      "Mixed input should finish without a dangling preedit: " + output);
+        }
 
         // Companion edits are visible only after reloading; refresh keeps unrelated words.
         {

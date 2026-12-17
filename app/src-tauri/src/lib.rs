@@ -57,8 +57,8 @@ async fn pairing_copy_code(state: State<'_, Arc<pairing::PairingManager>>, shari
     Ok(())
 }
 #[tauri::command]
-async fn pairing_action(app: AppHandle, state: State<'_, Arc<pairing::PairingManager>>, sharing: State<'_, AppState>, action: String, device_id: Option<String>, auto_send: Option<bool>) -> Result<serde_json::Value, String> {
-    state.action(&app, &sharing.share, &action, device_id.as_deref(), auto_send.unwrap_or(false)).await
+async fn pairing_action(app: AppHandle, state: State<'_, Arc<pairing::PairingManager>>, sharing: State<'_, AppState>, action: String, device_id: Option<String>) -> Result<serde_json::Value, String> {
+    state.action(&app, &sharing.share, &action, device_id.as_deref()).await
 }
 
 #[tauri::command]
@@ -365,6 +365,15 @@ async fn personal_dict_remove(
     .await?;
     settings::notify_tsf_user_dictionary_changed();
     Ok(words)
+}
+
+#[tauri::command]
+async fn personal_dict_forget(text: String) -> Result<bool, String> {
+    let removed = personal_dictionary_operation(move |path| personal_dict::forget(path, &text)).await?;
+    if removed {
+        settings::notify_tsf_user_dictionary_changed();
+    }
+    Ok(removed)
 }
 
 #[tauri::command]
@@ -884,6 +893,7 @@ pub fn run() {
             personal_dict_list,
             personal_dict_add,
             personal_dict_remove,
+            personal_dict_forget,
             personal_dict_clear_learning,
             toggle_pin_clipboard,
             delete_clipboard_item,

@@ -12,6 +12,7 @@ namespace fangcun::tsf {
 struct AppSettings {
     InputScheme scheme = InputScheme::Flypy;
     bool mixedInput = true;
+    bool fuzzyInitials = false;
     bool chinesePunctuation = true;
     SkinPreset skin = SkinPreset::SystemDefault;
     std::string customSkinId;

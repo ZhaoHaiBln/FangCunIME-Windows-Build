@@ -40,7 +40,7 @@ def exercise(browser, pack, tone):
     check_strip_contrast(manifest["themes"][tone]["colors"], tone)
     tag = pack.name.split(".")[1] + "-" + tone
     opts = dict(settings=dict(shared.SETTINGS, themeMode=tone, darkMode=tone == "dark"),
-                ai=dict(shared.CONFIG, enabled=True, textKeySaved=True, speechKeySaved=True))
+                ai=dict(shared.CONFIG, enabled=True, speechEnabled=True, textKeySaved=True, speechKeySaved=True))
     lib = dict(installed=True, active=True, hash=hashlib.sha256(pack.read_bytes()).hexdigest(), manifest=manifest)
     ctx = browser.new_context(viewport=dict(width=1120,height=780), color_scheme=tone, locale="zh-CN")
     ctx.add_init_script(shared.MOCK.replace("__FIXTURE_CONFIG__", json.dumps(opts)) + "\n" +

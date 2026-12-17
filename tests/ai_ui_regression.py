@@ -39,7 +39,7 @@ SETTINGS = {
     "revision": "fixture-settings-1",
 }
 CONFIG = {
-    "enabled": False,
+    "enabled": False, "speechEnabled": False,
     "text": {"provider": "deepseek", "baseUrl": "https://api.deepseek.com", "model": "deepseek-flash"},
     "speech": {"provider": "openai", "baseUrl": "https://api.openai.com/v1", "model": "gpt-transcribe"},
     "textKeySaved": False, "speechKeySaved": False, "revision": "fixture-ai-1",
@@ -86,7 +86,7 @@ MOCK = r"""
         if (draft['clear'+role[0].toUpperCase()+role.slice(1)+'Key']) saved.delete(selected);
         else if (typeof draft[role+'Key'] === 'string' && draft[role+'Key'].trim()) saved.add(selected);
       }
-      this.ai = {enabled:draft.enabled, text:clone(draft.text), speech:clone(draft.speech),
+      this.ai = {enabled:draft.enabled, speechEnabled:draft.speechEnabled, text:clone(draft.text), speech:clone(draft.speech),
         textKeySaved:saved.has(scope('text', draft.text)), speechKeySaved:saved.has(scope('speech', draft.speech)),
         revision:'fixture-ai-' + (++revision)};
       return clone(this.ai);
@@ -321,7 +321,7 @@ def assert_released(page, *, contexts=1, tracks=1):
 @contextmanager
 def app(browser, *, enabled=True, keys=True, failures=None, permission="allow", skin="system_default", theme="light", width=940, height=760):
     settings = {**SETTINGS, "skin": skin, "themeMode": theme, "darkMode": theme == "dark"}
-    config = {**CONFIG, "enabled": enabled, "textKeySaved": keys, "speechKeySaved": keys}
+    config = {**CONFIG, "enabled": enabled, "speechEnabled": enabled, "textKeySaved": keys, "speechKeySaved": keys}
     context = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=1,
                                   reduced_motion="reduce", color_scheme=theme)
     context.add_init_script(MOCK.replace("__FIXTURE_CONFIG__", json.dumps({
@@ -367,6 +367,17 @@ def default_disabled(browser):
               "Only implemented file-based speech providers may be selectable")
 
 
+    with app(browser) as page:
+        open_config(page)
+        page.locator("#ai-speech-enabled").uncheck()
+        page.locator("#ai-save").click()
+        expect(page.locator("#ai-record")).to_be_disabled()
+        mode(page, "write")
+        expect(page.locator("#ai-generate")).to_be_enabled()
+        expect(page.locator("#ai-record")).to_be_disabled()
+        check(page.evaluate("window.__aiFixture.audio.requests") == 0, "Speech off must not request the microphone")
+
+
 def initial_load_failure(browser):
     with app(browser, failures={"ai_get_config": 1}) as page:
         expect(page.locator("#ai-save-status")).to_contain_text("无法读取")
@@ -398,6 +409,7 @@ def saved_keys_and_dirty_controls(browser):
 def save_failure_and_success(browser):
     with app(browser, enabled=False, keys=False) as page:
         page.locator("#ai-enabled").check()
+        page.locator("#ai-speech-enabled").check()
         page.locator("#ai-text-key").fill("fixture-text-secret")
         page.locator("#ai-speech-key").fill("fixture-speech-secret")
         page.evaluate("window.__aiFixture.fail('ai_save_config')")

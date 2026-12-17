@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 pub struct AppSettings {
     pub scheme: String,
     pub mixed_input: bool,
+    #[serde(default)]
+    pub fuzzy_initials: bool,
     pub chinese_punctuation: bool,
     #[serde(default = "default_true")]
     pub shift_toggle_english: bool,
@@ -62,6 +64,7 @@ impl Default for AppSettings {
         Self {
             scheme: "flypy".to_string(),
             mixed_input: true,
+            fuzzy_initials: false,
             chinese_punctuation: true,
             shift_toggle_english: true,
             caps_lock_bypass: true,
@@ -218,6 +221,7 @@ pub(crate) fn parse_content(content: &str) -> AppSettings {
             match key {
                 "scheme" => s.scheme = val.to_string(),
                 "mixed_input" => s.mixed_input = val == "1" || val.eq_ignore_ascii_case("true"),
+                "fuzzy_initials" => s.fuzzy_initials = val == "1" || val.eq_ignore_ascii_case("true"),
                 "chinese_punctuation" => {
                     s.chinese_punctuation = val == "1" || val.eq_ignore_ascii_case("true")
                 }
@@ -282,9 +286,10 @@ pub(crate) fn parse_content(content: &str) -> AppSettings {
 fn known_values(s: &AppSettings) -> BTreeMap<String, String> {
     let bool_int = |b: bool| if b { 1 } else { 0 };
     let body = format!(
-        "scheme={}\nmixed_input={}\nchinese_punctuation={}\nshift_toggle_english={}\ncapslock_bypass={}\npage_size={}\nwheel_paging={}\nskin={}\ntheme_mode={}\ndark={}\ndark_mode={}\nfirst_candidate_size={}\nkey_opacity={:.2}\ntyping_glow={}\nkey_letter_size={}\nkey_letter_bold={}\nclipboard_enabled={}\ncandidate_layout={}\nfull_width={}\ntraditional={}\n",
+        "scheme={}\nmixed_input={}\nfuzzy_initials={}\nchinese_punctuation={}\nshift_toggle_english={}\ncapslock_bypass={}\npage_size={}\nwheel_paging={}\nskin={}\ntheme_mode={}\ndark={}\ndark_mode={}\nfirst_candidate_size={}\nkey_opacity={:.2}\ntyping_glow={}\nkey_letter_size={}\nkey_letter_bold={}\nclipboard_enabled={}\ncandidate_layout={}\nfull_width={}\ntraditional={}\n",
         s.scheme,
         bool_int(s.mixed_input),
+        bool_int(s.fuzzy_initials),
         bool_int(s.chinese_punctuation),
         bool_int(s.shift_toggle_english),
         bool_int(s.caps_lock_bypass),
@@ -457,6 +462,7 @@ fn save_to_path_and(
 struct SettingsPatch {
     scheme: Option<String>,
     mixed_input: Option<bool>,
+    fuzzy_initials: Option<bool>,
     chinese_punctuation: Option<bool>,
     shift_toggle_english: Option<bool>,
     caps_lock_bypass: Option<bool>,
@@ -534,6 +540,7 @@ impl SettingsPatch {
         }
         field!(scheme, "scheme");
         field!(mixed_input, "mixed_input");
+        field!(fuzzy_initials, "fuzzy_initials");
         field!(chinese_punctuation, "chinese_punctuation");
         field!(shift_toggle_english, "shift_toggle_english");
         field!(caps_lock_bypass, "capslock_bypass");
@@ -981,6 +988,18 @@ mod tests {
         let child = file.0.join("settings.ini");
         assert!(save_to_path(&child, AppSettings::default()).is_err());
         assert_eq!(fs::read(&file.0).unwrap(), original);
+    }
+
+    #[test]
+    fn fuzzy_initials_round_trip_without_resetting_typing_preferences() {
+        let file = IniFixture::new();
+        fs::write(&file.0, "scheme=flypy\npage_size=9\nmixed_input=0\nfuture=keep\n").unwrap();
+        assert!(!try_load_from_path(&file.0).unwrap().fuzzy_initials);
+        patch_to_path(&file.0, serde_json::json!({"fuzzyInitials":true}), |_| {}).unwrap();
+        let loaded = try_load_from_path(&file.0).unwrap();
+        assert!(loaded.fuzzy_initials && !loaded.mixed_input);
+        assert_eq!(loaded.page_size, 9);
+        assert!(fs::read_to_string(&file.0).unwrap().contains("future=keep\n"));
     }
 
     #[test]

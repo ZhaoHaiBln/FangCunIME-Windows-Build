@@ -100,6 +100,7 @@ KeyAction KeyHandler::clearContext(bool keepCommitPlan) {
     ++sessionGeneration_;
     if (cancelFn_) cancelFn_();
     bool hadComposing = !composing_.empty() || !candidates_.empty();
+    afterNumber_ = false;
     composing_.clear();
     candidates_.clear();
     pageStarts_.clear();
@@ -144,6 +145,13 @@ bool KeyHandler::isComposingKey(const KeyInput& key) const {
     return false;
 }
 
+// Track only the immediate numeric context. Never read surrounding editor text.
+void KeyHandler::observePassThrough(const KeyInput& key) {
+    if (!composing_.empty()) return;
+    afterNumber_ = mixedInput_ && !englishMode_ && !key.ctrl && !key.alt && !key.win && !key.shift &&
+        ((key.ascii >= '0' && key.ascii <= '9') || (afterNumber_ && key.vk == kVkSpace));
+}
+
 bool KeyHandler::shouldEatKey(const KeyInput& key) const {
     // Ctrl / Alt / Win combinations are always reserved for host app and Windows
     if (key.ctrl || key.alt || key.win) return false;
@@ -160,11 +168,6 @@ bool KeyHandler::shouldEatKey(const KeyInput& key) const {
         if (key.vk == kVkLeft || key.vk == kVkRight || key.vk == kVkUp || key.vk == kVkDown ||
             key.vk == kVkPrior || key.vk == kVkNext) {
             return true;
-        }
-        if (key.ascii >= '1' && key.ascii <= '9' && !key.shift) {
-            size_t localIdx = static_cast<size_t>(key.ascii - '1');
-            if (candidatesPending_) return localIdx < pageSize_;
-            return (pageStart() + localIdx) < pageEnd();
         }
         // Page +/- with [=] and [-]
         if ((key.ascii == '-' || key.ascii == '=') && !candidates_.empty()) {
@@ -323,7 +326,8 @@ KeyAction KeyHandler::processKeyDown(const KeyInput& key) {
             size_t localIdx = static_cast<size_t>(key.ascii - '1');
             if (candidatesPending_) {
                 action.handled = true;
-                pendingBoundary_ = PendingBoundaryType::Digit;
+                pendingBoundary_ = localIdx < pageSize_ ? PendingBoundaryType::Digit : PendingBoundaryType::Punctuation;
+                pendingPunctuation_.assign(1, key.ascii);
                 pendingDigitIndex_ = pageStart() + localIdx;
                 return action;
             }
@@ -331,7 +335,7 @@ KeyAction KeyHandler::processKeyDown(const KeyInput& key) {
             if (globalIdx < pageEnd()) {
                 return commitCandidateAt(globalIdx, false);
             }
-            return action; // Pass through if digit out of range
+            // Out-of-page digits follow the literal path below, after the preedit.
         }
 
         if (key.vk == kVkDown || key.vk == kVkRight) {
@@ -365,6 +369,7 @@ KeyAction KeyHandler::processKeyDown(const KeyInput& key) {
             prepareCommit();
             action.handled = true;
             action.commitText = true;
+            afterNumber_ = false;
             action.textToCommit = std::move(punct);
             return action;
         }
@@ -391,13 +396,12 @@ void KeyHandler::triggerQuery(KeyAction& action) {
     if (replaying_) {
         queryAfterReplay_ = true;
     } else if (asyncQuery_) {
-        asyncQuery_(sessionGeneration_, composing_, scheme_, mixedInput_);
+        asyncQuery_(++sessionGeneration_, composing_, scheme_, mixedInput_);
     }
 }
 
 KeyAction KeyHandler::refreshCandidates() {
     if (composing_.empty() || englishMode_) return {};
-    ++sessionGeneration_;
     KeyAction action;
     triggerQuery(action);
     return action;
@@ -407,7 +411,7 @@ KeyAction KeyHandler::onAsyncCandidates(
     uint64_t sessionGen,
     const std::string& input,
     std::vector<std::string> results) {
-    if (sessionGen != sessionGeneration_ || input != composing_) return {};
+    if (!candidatesPending_ || composing_.empty() || sessionGen != sessionGeneration_ || input != composing_) return {};
     beginAction();
     return finishAction(processAsyncCandidates(sessionGen, input, std::move(results)));
 }
@@ -421,6 +425,11 @@ KeyAction KeyHandler::processAsyncCandidates(
         return action; // Stale result: discard safely
     }
 
+    if (afterNumber_ && mixedInput_ && (input == "mm" || input == "cm" || input == "km" ||
+        input == "kg" || input == "ml" || input == "hz" || input == "kw" || input == "kv" || input == "mpa")) {
+        auto unit = std::find(results.begin(), results.end(), input);
+        if (unit != results.end()) std::rotate(results.begin(), unit, unit + 1);
+    }
     candidates_ = std::move(results);
     pageStarts_.clear();
     candidatesPending_ = false;
@@ -437,10 +446,8 @@ KeyAction KeyHandler::processAsyncCandidates(
 }
 
 KeyAction KeyHandler::selectCandidateIndex(size_t index) {
+    if (composing_.empty() || candidatesPending_ || index < pageStart() || index >= pageEnd()) return {};
     beginAction();
-    if (candidatesPending_ || index >= candidates_.size()) {
-        return {};
-    }
     if (retryCommit_ && pendingBoundary_ != PendingBoundaryType::None) {
         selectedIndex_ = static_cast<int32_t>(index);
         if (pendingBoundary_ == PendingBoundaryType::Digit) pendingDigitIndex_ = index;
@@ -561,7 +568,7 @@ void KeyHandler::beginAction() {
 void KeyHandler::prepareCommit() {
     if (commitPlan_) return;
     commitPlan_ = InputState{composing_, candidates_, candidatesPending_, selectedIndex_, englishMode_,
-        pendingBoundary_, pendingDigitIndex_, pendingPunctuation_, deferredKeys_};
+        pendingBoundary_, pendingDigitIndex_, pendingPunctuation_, deferredKeys_, afterNumber_};
 }
 
 KeyAction KeyHandler::finishAction(KeyAction action) {
@@ -601,6 +608,7 @@ KeyAction KeyHandler::acknowledgeCommit(uint64_t receipt, bool committed, bool f
     }
 
     clearContext(false);
+    afterNumber_ = pending.previous.afterNumber;
     composing_ = std::move(pending.previous.composing);
     candidates_ = std::move(pending.previous.candidates);
     candidatesPending_ = pending.previous.candidatesPending;
@@ -646,31 +654,27 @@ KeyAction KeyHandler::finishQueuedBoundary() {
     prepareCommit();
     auto keys = std::move(deferredKeys_);
     deferredKeys_.clear();
-    const auto boundary = pendingBoundary_;
+    auto boundary = pendingBoundary_;
     const auto punctuation = pendingPunctuation_;
     const auto digit = pendingDigitIndex_;
     KeyAction action;
     if (boundary == PendingBoundaryType::Digit && digit >= candidates_.size()) {
-        pendingBoundary_ = PendingBoundaryType::None;
-        pendingPunctuation_.clear();
-        retryCommit_ = false;
-        action.handled = true;
-        action.showCandidates = !composing_.empty();
-        action.candidates = candidates_;
-        action.selectedIndex = selectedIndex_;
+        boundary = PendingBoundaryType::Punctuation;
+    }
+    if (!candidates_.empty()) {
+        const auto selected = selectedIndex_ >= 0 && static_cast<size_t>(selectedIndex_) < candidates_.size()
+            ? static_cast<size_t>(selectedIndex_) : 0;
+        action = commitCandidateAt(boundary == PendingBoundaryType::Digit ? digit : selected,
+            boundary == PendingBoundaryType::Space);
     } else {
-        if (!candidates_.empty()) {
-            const auto selected = selectedIndex_ >= 0 && static_cast<size_t>(selectedIndex_) < candidates_.size()
-                ? static_cast<size_t>(selectedIndex_) : 0;
-            action = commitCandidateAt(boundary == PendingBoundaryType::Digit ? digit : selected,
-                boundary == PendingBoundaryType::Space);
-        } else {
-            auto raw = composing_;
-            action = clearContext(true);
-            action.handled = action.commitText = true;
-            action.textToCommit = std::move(raw);
-        }
-        if (boundary == PendingBoundaryType::Punctuation) action.textToCommit += punctuation;
+        auto raw = composing_;
+        action = clearContext(true);
+        action.handled = action.commitText = true;
+        action.textToCommit = std::move(raw);
+    }
+    if (boundary == PendingBoundaryType::Punctuation) {
+        action.textToCommit += punctuation;
+        afterNumber_ = punctuation.size() == 1 && punctuation[0] >= '0' && punctuation[0] <= '9';
     }
     return replayDeferred(std::move(action), std::move(keys));
 }
@@ -685,12 +689,13 @@ KeyAction KeyHandler::replayDeferred(KeyAction action, std::deque<KeyInput> keys
         if (next.commitText) {
             action.commitText = true;
             action.textToCommit += next.textToCommit;
-        } else if (!next.handled && key.ascii >= 0x20 && key.ascii <= 0x7E) {
+        } else if (!next.handled && (key.vk == kVkSpace || (key.ascii >= 0x20 && key.ascii <= 0x7E))) {
+            observePassThrough(key);
             // A printable key which would normally pass through now belongs
             // after the completed boundary, not inside the old composition.
             prepareCommit();
             action.commitText = true;
-            action.textToCommit.push_back(key.ascii);
+            action.textToCommit.push_back(key.vk == kVkSpace ? ' ' : key.ascii);
         }
     }
     replaying_ = false;

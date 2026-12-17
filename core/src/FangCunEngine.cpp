@@ -1,9 +1,34 @@
 #include "fangcun/FangCunEngine.hpp"
 
 #include <chrono>
+#include <algorithm>
 #include <unordered_set>
 
 namespace fangcun {
+namespace {
+int64_t wallTimeMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+// Limit fuzziness to one initial and one extra word query per keystroke.
+std::string alternateInitial(std::string code, InputScheme scheme) {
+    if (code.size() < 2 || scheme == InputScheme::NineKey) return {};
+    if (scheme == InputScheme::Flypy && code.size() % 2) return {};
+    if (code[0] == 'n' || code[0] == 'l') {
+        code[0] = code[0] == 'n' ? 'l' : 'n';
+    } else if (scheme == InputScheme::Flypy) {
+        constexpr std::string_view pairs = "zvcisu";
+        auto i = pairs.find(code[0]);
+        if (i == std::string_view::npos) return {};
+        code[0] = pairs[i ^ 1];
+    } else if (code[0] == 'z' || code[0] == 'c' || code[0] == 's') {
+        if (code[1] == 'h') code.erase(1, 1);
+        else code.insert(1, 1, 'h');
+    } else return {};
+    return code;
+}
+} // namespace
 
 FangCunEngine::FangCunEngine(std::filesystem::path assetDir, std::filesystem::path dataDir)
     : dictionary_(std::move(assetDir), dataDir),
@@ -33,11 +58,13 @@ void FangCunEngine::close() {
 }
 
 const std::unordered_map<std::string, int32_t>& FangCunEngine::learningFrequenciesLocked() {
-    if (cachedRevision_ == learningRevision_) {
+    const auto nowMs = wallTimeMs();
+    if (cachedRevision_ == learningRevision_ && nowMs >= loadedAtMs_ && nowMs <= expiresAtMs_) {
         return cachedFreqs_;
     }
     uint64_t rev = learningRevision_;
-    cachedFreqs_ = userStore_.allFrequencies();
+    cachedFreqs_ = userStore_.allFrequencies(nowMs, &expiresAtMs_);
+    loadedAtMs_ = nowMs;
     cachedRevision_ = rev;
     return cachedFreqs_;
 }
@@ -46,7 +73,8 @@ std::vector<std::string> FangCunEngine::candidates(
     std::string_view input,
     InputScheme scheme,
     bool mixed,
-    const std::atomic<bool>* cancelFlag) {
+    const std::atomic<bool>* cancelFlag,
+    bool fuzzyInitials) {
     if (closed_.load(std::memory_order_relaxed) ||
         (cancelFlag && cancelFlag->load(std::memory_order_relaxed))) return {};
 
@@ -106,6 +134,25 @@ std::vector<std::string> FangCunEngine::candidates(
         if (chinese.size() < 200) appendRanked(found.sentences, learned);
     }
 
+    const auto alternate = fuzzyInitials ? alternateInitial(code, scheme) : std::string{};
+    if (!alternate.empty()) {
+        auto extra = dictionary_.lookup(alternate, scheme, cancelFlag, true);
+        if (cancelFlag && cancelFlag->load(std::memory_order_relaxed)) return {};
+        size_t position = std::min<size_t>(3, chinese.size());
+        int remaining = 2;
+        auto addMatches = [&](const auto& words) {
+            for (const auto& entry : words) {
+                if (!remaining) break;
+                if (entry.code == alternate && seen.insert(entry.text).second) {
+                    chinese.insert(chinese.begin() + position++, entry.text);
+                    --remaining;
+                }
+            }
+        };
+        addMatches(userStore_.personalEntries(alternate, scheme));
+        addMatches(extra.words);
+        if (chinese.size() > 200) chinese.resize(200);
+    }
     if (mixed) {
         return MixedInput::candidates(input, chinese, scheme);
     }
@@ -116,7 +163,8 @@ uint64_t FangCunEngine::queryAsync(
     std::string input,
     InputScheme scheme,
     bool mixed,
-    QueryCallback callback) {
+    QueryCallback callback,
+    bool fuzzyInitials) {
     uint64_t gen = activeGeneration_.fetch_add(1, std::memory_order_acq_rel) + 1;
     {
         std::lock_guard<std::mutex> lock(workerMutex_);
@@ -125,7 +173,7 @@ uint64_t FangCunEngine::queryAsync(
         }
         auto flag = std::make_shared<std::atomic<bool>>(false);
         currentCancelFlag_ = flag;
-        pendingTask_ = PendingTask{gen, std::move(input), scheme, mixed, std::move(callback), std::move(flag)};
+        pendingTask_ = PendingTask{gen, std::move(input), scheme, mixed, std::move(callback), std::move(flag), fuzzyInitials};
         hasPendingTask_ = true;
     }
     workerCv_.notify_one();
@@ -185,7 +233,7 @@ void FangCunEngine::workerLoop() {
             continue;
         }
 
-        auto result = candidates(task.input, task.scheme, task.mixed, task.cancelFlag.get());
+        auto result = candidates(task.input, task.scheme, task.mixed, task.cancelFlag.get(), task.fuzzyInitials);
 
         if (task.generation == activeGeneration_.load(std::memory_order_acquire) &&
             !task.cancelFlag->load(std::memory_order_relaxed) &&
@@ -204,16 +252,18 @@ void FangCunEngine::prepare(InputScheme scheme) {
 
 void FangCunEngine::learn(std::string_view text) {
     if (closed_.load(std::memory_order_relaxed) || text.empty()) return;
-    auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                     std::chrono::system_clock::now().time_since_epoch())
-                     .count();
+
     // Use the same lock for the durable increment and snapshot adjustment. A
     // cold candidate query must not read the increment and then add it twice.
     std::lock_guard<std::mutex> lock(freqMutex_);
     if (closed_.load(std::memory_order_relaxed)) return;
+    const auto nowMs = wallTimeMs();
     if (userStore_.incrementFrequency(text, nowMs)) {
-        if (cachedRevision_ == learningRevision_) {
+        if (cachedRevision_ == learningRevision_ && nowMs >= loadedAtMs_ && nowMs <= expiresAtMs_) {
             cachedFreqs_[std::string(text)] += 1;
+            expiresAtMs_ = std::min(expiresAtMs_, nowMs + UserStore::kLearningWindowMs);
+        } else {
+            cachedRevision_ = UINT64_MAX;
         }
     }
 }

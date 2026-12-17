@@ -5,7 +5,7 @@ import "./ai.css";
 type Provider = "openai" | "gemini" | "deepseek" | "volcengine" | "siliconflow" | "compatible";
 type Mode = "voice" | "write" | "rewrite" | "translate" | "ask";
 interface Route { provider: Provider; baseUrl: string; model: string; }
-interface Config { enabled: boolean; text: Route; speech: Route; textKeySaved: boolean; speechKeySaved: boolean; revision: string; }
+interface Config { enabled: boolean; speechEnabled: boolean; text: Route; speech: Route; textKeySaved: boolean; speechKeySaved: boolean; revision: string; }
 interface Progress { id: string; phase: "generating" | "transcribing"; text: string; }
 interface Capture {
   stream: MediaStream; context: AudioContext; source: MediaStreamAudioSourceNode;
@@ -123,7 +123,7 @@ function startWorkbench(pane: HTMLElement): void {
     const busy = current !== null;
     const ready = native && !!config && config.enabled && !dirty && !saving;
     const textReady = ready && !!config?.textKeySaved;
-    const speechReady = ready && !!config?.speechKeySaved;
+    const speechReady = ready && !!config?.speechEnabled && !!config.speechKeySaved;
     el<HTMLFormElement>("ai-config-form").querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select").forEach(field => {
       field.disabled = !native || !config || saving;
     });
@@ -146,7 +146,7 @@ function startWorkbench(pane: HTMLElement): void {
       : "结束录音后，识别文字会加入输入内容，并一同自动发送给文字服务。结果保留在本页。";
     el("ai-source-label").textContent = { voice: "输入内容", write: "帮写要求", rewrite: "需要改写的内容", translate: "需要翻译的内容", ask: "你的问题" }[mode];
     const status = !native ? "界面预览 · AI 需在方寸桌面伴侣中使用" : !config ? "AI 组件尚未连接，请重新载入设置" : saving ? "正在保存 AI 设置…"
-      : dirty ? "有未保存的 AI 设置，保存后才能开始" : !config.enabled ? "AI 默认关闭 · 需要时开启并保存" : "AI 已开启 · 文字与语音分别配置";
+      : dirty ? "有未保存的 AI 设置，保存后才能开始" : !config.enabled ? "AI 默认关闭 · 需要时开启并保存" : !config.speechEnabled ? "语音已关闭 · 可在 AI 设置中允许联网语音识别" : "AI 已开启 · 文字与语音分别配置";
     el("ai-config-state").textContent = status;
     el("ai-config-summary").textContent = dirty ? "未保存" : config?.enabled ? "已开启" : "默认关闭";
     for (const role of ["text", "speech"] as const) {
@@ -191,6 +191,7 @@ function startWorkbench(pane: HTMLElement): void {
   }
   function fill(value: Config): void {
     config = value; input("ai-enabled").checked = value.enabled;
+    input("ai-speech-enabled").checked = value.speechEnabled;
     for (const role of ["text", "speech"] as const) {
       select("ai-" + role + "-provider").value = value[role].provider;
       input("ai-" + role + "-url").value = value[role].baseUrl; input("ai-" + role + "-model").value = value[role].model;
@@ -203,7 +204,7 @@ function startWorkbench(pane: HTMLElement): void {
     if (!native || saving) return;
     if (dirty && !window.confirm("重新载入会放弃未保存的 AI 设置，继续吗？")) return;
     saving = true; refresh();
-    try { const value = await invoke<Config>("ai_get_config"); fill(value); el("ai-save-status").textContent = "已载入保存的 AI 设置"; configPanel.open = !value.enabled || !value.textKeySaved || !value.speechKeySaved; }
+    try { const value = await invoke<Config>("ai_get_config"); fill(value); el("ai-save-status").textContent = "已载入保存的 AI 设置"; configPanel.open = !value.enabled || !value.textKeySaved || (value.speechEnabled && !value.speechKeySaved); }
     catch { el("ai-save-status").textContent = "无法读取 AI 设置，请重新载入；普通打字不受影响"; }
     finally { saving = false; refresh(); }
   }
@@ -213,11 +214,11 @@ function startWorkbench(pane: HTMLElement): void {
     if (![text, speech].every(value => !!origin(value.baseUrl) && !!value.model)) { el("ai-save-status").textContent = "请在高级设置中填写有效的 HTTPS 地址和模型"; return; }
     saving = true; refresh();
     try {
-      const value = await invoke<Config>("ai_save_config", { draft: { enabled: input("ai-enabled").checked, text, speech,
+      const value = await invoke<Config>("ai_save_config", { draft: { enabled: input("ai-enabled").checked, speechEnabled: input("ai-speech-enabled").checked, text, speech,
         textKey: input("ai-text-key").value.trim() || null, speechKey: input("ai-speech-key").value.trim() || null,
         clearTextKey: input("ai-clear-text-key").checked, clearSpeechKey: input("ai-clear-speech-key").checked }, revision: config.revision });
       fill(value); el("ai-save-status").textContent = "AI 设置已保存；密钥不回填。未进行付费生成或录音测试。";
-      if (value.enabled && value.textKeySaved && value.speechKeySaved) configPanel.open = false;
+      if (value.enabled && value.textKeySaved && (!value.speechEnabled || value.speechKeySaved)) configPanel.open = false;
     } catch (error) { el("ai-save-status").textContent = commandError(error, "保存失败") + "；草稿已保留，可重试或重新载入已保存设置"; }
     finally { saving = false; refresh(); }
   });
@@ -245,6 +246,7 @@ function startWorkbench(pane: HTMLElement): void {
     });
     input("ai-clear-" + role + "-key").addEventListener("change", () => { if (input("ai-clear-" + role + "-key").checked) input("ai-" + role + "-key").value = ""; markDirty(); });
   }
+  input("ai-speech-enabled").addEventListener("change", markDirty);
   input("ai-enabled").addEventListener("change", markDirty);
   source.addEventListener("input", updateCount);
   function chooseMode(next: Mode): void {
@@ -295,7 +297,7 @@ function startWorkbench(pane: HTMLElement): void {
   }
   async function record(): Promise<void> {
     if (current?.kind === "recording") { await finishRecording(current); return; }
-    if (!native || !config?.enabled || !config.speechKeySaved || dirty || saving || current || (mode !== "voice" && !config.textKeySaved)) return;
+    if (!native || !config?.enabled || !config.speechEnabled || !config.speechKeySaved || dirty || saving || current || (mode !== "voice" && !config.textKeySaved)) return;
     const operation: Operation = { id: makeId(), kind: "requesting", mode, source: source.value }; current = operation;
     setError(""); showOutput("", mode === "voice" ? "识别结果" : "生成结果"); setState("正在请求麦克风权限…", "requesting"); refresh();
     let stream: MediaStream | undefined;
