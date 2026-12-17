@@ -2,6 +2,7 @@
 #include "CandidateWindow.hpp"
 #include "fangcun/CandidateCellLayout.hpp"
 #include <wrl/client.h>
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <fstream>
@@ -218,7 +219,8 @@ int main(){
                 auto* desktopPrimary = CandidateWindowTestAccess::primary(candidate);
                 auto* desktopIndex = CandidateWindowTestAccess::index(candidate);
                 CHECK(desktopPrimary && desktopPrimary->GetFontSize() == fangcun::desktopFirstCandidateSize(30) &&
-                      desktopIndex && desktopIndex->GetFontSize() == 11.0f &&
+                      desktopIndex && desktopIndex->GetFontSize() == 14.0f &&
+                      desktopIndex->GetFontWeight() == DWRITE_FONT_WEIGHT_MEDIUM &&
                       CandidateWindowTestAccess::secondary(candidate)->GetFontSize() == desktopPrimary->GetFontSize(),
                       "All desktop layouts use the same compact emphasis and number format");
                 CHECK(CandidateWindowTestAccess::visibleCode(candidate).empty() &&
@@ -287,6 +289,33 @@ int main(){
                           "Each page endpoint disables only the arrow with no destination");
                 }
             }
+
+            // Use the actual DirectWrite formats and painted HWND hit targets. On
+            // narrow screens a word can land on a later page, so find its global index.
+            candidate.setPageSize(9);
+            for (const int size : {16, 20, 30}) {
+                const float expected = size == 16 ? 12.0f : size == 20 ? 12.6f : 14.0f;
+                for (const int target : {6, 8}) {
+                    candidate.update("da", words, target, false, fangcun::InputScheme::Pinyin,
+                                     fangcun::SkinPreset::SystemDefault, dark, size, true);
+                    CandidateWindowTestAccess::paint(candidate);
+                    auto* number = CandidateWindowTestAccess::index(candidate);
+                    CHECK(number && std::abs(number->GetFontSize() - expected) < 0.001f,
+                          "Number size follows the text size within the 12 to 14 DIP limits");
+                    const auto& indices = CandidateWindowTestAccess::indices(candidate);
+                    const auto& cells = CandidateWindowTestAccess::cells(candidate);
+                    const auto found = std::find(indices.begin(), indices.end(), static_cast<size_t>(target));
+                    CHECK(found != indices.end() && cells.size() == indices.size(),
+                          "Seventh and ninth words have painted mouse targets");
+                    const RECT cell = cells[static_cast<size_t>(found - indices.begin())];
+                    CHECK(!IsRectEmpty(&cell), "The word has a nonempty click area");
+                    clickedCandidates.clear();
+                    CandidateWindowTestAccess::click(candidate, cell);
+                    CHECK(clickedCandidates.size() == 1 && clickedCandidates.front() == static_cast<size_t>(target),
+                          "Seventh and ninth clicks dispatch exactly the corresponding word");
+                }
+            }
+            candidate.setPageSize(5);
         }
     }
     candidate.setCustomSkin(root, "fangcun.test", hash, false);
